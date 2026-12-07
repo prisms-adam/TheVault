@@ -120,4 +120,4 @@ Set-Location ..
 - 转码后媒体：`uploads/<video-id>/`
 - 临时上传：`temp/`
 
-备份实际使用的数据时，停止本地服务后保存 `prisma/dev.db` 与 `uploads/`；如有未完成的上传任务，一并保存 `temp/` 和 `.local/redis-data/`。源仓库中的 Linux `start.sh` 会按名称结束所有 Node 进程，因此这台电脑使用上述 Windows 启动器。
+备份实际使用的数据时，停止本地服务后保存 `prisma/dev.db` 与 `uploads/`；如有未完成的上传任务，一并保存 `temp/` 和 `.local/redis-data/`。Linux 启动器按项目加锁，退出时只停止自己启动的服务进程组。Windows 使用上面的 PowerShell 启动器。

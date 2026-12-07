@@ -1,5 +1,6 @@
-import { useEffect, useState } from 'react';
-import { useParams } from 'react-router-dom';
+import { useCallback, useEffect, useState } from 'react';
+import { Link, useParams } from 'react-router-dom';
+import { isAxiosError } from 'axios';
 import api from '../lib/api';
 import VideoPlayer from '../components/VideoPlayer';
 import EmojiPicker, { Theme } from 'emoji-picker-react';
@@ -32,21 +33,37 @@ interface Video {
 }
 
 const VideoView = () => {
-  const { id } = useParams();
+  const { id = '' } = useParams();
+  return <VideoDetail key={id} id={id} />;
+};
+
+const VideoDetail = ({ id }: { id: string }) => {
+  const [loadError, setLoadError] = useState('');
   const [video, setVideo] = useState<Video | null>(null);
   const [commentText, setCommentText] = useState('');
   const [user, setUser] = useState<UserIdentity | null>(null);
   const [showPicker, setShowPicker] = useState(false);
 
-  const fetchVideo = async () => {
-    const res = await api.get(`/videos/${id}`);
-    setVideo(res.data);
-  };
+  const fetchVideo = useCallback(async (signal?: AbortSignal) => {
+    try {
+      const res = await api.get(`/videos/${id}`, { signal });
+      if (signal?.aborted) return;
+      setVideo(res.data);
+      setLoadError('');
+    } catch (err) {
+      if (signal?.aborted) return;
+      setLoadError(isAxiosError(err) && err.response?.status === 404
+        ? 'Video not found.'
+        : 'Couldn’t load this video.');
+    }
+  }, [id]);
 
   useEffect(() => {
-    fetchVideo();
-    api.get('/auth/me').then((res: { data: { user: UserIdentity } }) => setUser(res.data.user)).catch(() => {});
-  }, [id]);
+    const controller = new AbortController();
+    void fetchVideo(controller.signal);
+    api.get('/auth/me', { signal: controller.signal }).then((res: { data: { user: UserIdentity } }) => setUser(res.data.user)).catch(() => {});
+    return () => controller.abort();
+  }, [fetchVideo]);
 
   const addReaction = async (emoji: string) => {
     await api.post(`/reactions/${id}`, { emoji });
@@ -78,6 +95,12 @@ const VideoView = () => {
     fetchVideo();
   };
 
+  if (loadError) return (
+    <div className="space-y-4 py-16 text-center">
+      <p role="alert">{loadError}</p>
+      <Link to="/" className="underline">Back to the archive</Link>
+    </div>
+  );
   if (!video) return <div className="animate-pulse flex items-center justify-center h-[50vh] text-record font-black tracking-widest uppercase">Initializing...</div>;
 
   const reactionGroups = video.reactions.reduce((acc: any, r: any) => {
@@ -89,8 +112,8 @@ const VideoView = () => {
 
   const myVote = video.votes?.find(v => v.userId === user?.id)?.value;
 
-  // Sort comments: newest first
-  const sortedComments = [...video.comments].sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+  const sortedComments = [...video.comments].sort((a, b) =>
+    Number(b.isPinned) - Number(a.isPinned) || Date.parse(b.createdAt) - Date.parse(a.createdAt));
 
   return (
     <div className="flex flex-col gap-8 max-w-5xl mx-auto">

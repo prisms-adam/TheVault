@@ -148,7 +148,9 @@ const Home = () => {
   };
 
   // Group videos by categories
-  const uncategorized = videos.filter(v => !categories.some(c => v.tags.toLowerCase().includes(c.tagQuery.toLowerCase())));
+  const featured = videos.filter(video => video.isFeatured);
+  const regular = videos.filter(video => !video.isFeatured);
+  const uncategorized = regular.filter(v => !categories.some(c => v.tags.toLowerCase().includes(c.tagQuery.toLowerCase())));
 
   return (
     <div className="space-y-16 pb-20">
@@ -158,8 +160,15 @@ const Home = () => {
         </div>
       )}
 
+      {featured.length > 0 && (
+        <section className="space-y-6">
+          <h2 className="text-3xl font-black uppercase italic tracking-tighter text-record">Featured</h2>
+          {renderVideoGrid(featured)}
+        </section>
+      )}
+
       {categories.map(cat => {
-        const catVids = videos.filter(v => v.tags.toLowerCase().includes(cat.tagQuery.toLowerCase()));
+        const catVids = regular.filter(v => v.tags.toLowerCase().includes(cat.tagQuery.toLowerCase()));
         if (catVids.length === 0) return null;
         return (
           <section key={cat.id} className="space-y-6">

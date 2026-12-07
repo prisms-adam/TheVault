@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { isAxiosError } from 'axios';
 import api from '../lib/api';
 import { Upload, Loader2, Trash2, Pin, User as UserIcon, Hash, Plus, RotateCcw, Sparkles, CheckCircle2, Circle } from 'lucide-react';
 import AuthorIdentity from '../components/AuthorIdentity';
@@ -35,32 +36,41 @@ const Admin = () => {
   const [editingVideo, setEditingVideo] = useState<string | null>(null);
   const [editData, setEditData] = useState({ title: '', description: '', tags: '' });
 
-  const fetchData = async () => {
-    try {
-      const [vRes, uRes, cRes, qRes, catRes, bugsRes] = await Promise.all([
-        api.get('/admin/videos'),
-        api.get('/admin/users'),
-        api.get('/admin/comments'),
-        api.get('/admin/queue'),
-        api.get('/admin/categories'),
-        api.get('/admin/bugs')
-      ]);
-      setVideos(vRes.data);
-      setUsers(uRes.data);
-      setComments(cRes.data);
-      setQueue(qRes.data);
-      setCategories(catRes.data);
-      setBugs(bugsRes.data);
-    } catch (err) {
-      console.error("Failed to fetch admin data", err);
+  const [unavailable, setUnavailable] = useState<string[]>([]);
+  const refresh = useRef<AbortController | null>(null);
+  const fetchData = useCallback(() => {
+    refresh.current?.abort();
+    const controller = new AbortController();
+    refresh.current = controller;
+
+    async function load<T>(section: string, apply: (data: T) => void) {
+      try {
+        const { data } = await api.get<T>(`/admin/${section}`, { signal: controller.signal, timeout: 8000 });
+        if (controller.signal.aborted) return;
+        apply(data);
+        setUnavailable(previous => previous.filter(item => item !== section));
+      } catch {
+        if (!controller.signal.aborted) {
+          setUnavailable(previous => previous.includes(section) ? previous : [...previous, section]);
+        }
+      }
     }
-  };
+    void load<typeof videos>('videos', setVideos);
+    void load<typeof users>('users', setUsers);
+    void load<typeof comments>('comments', setComments);
+    void load<typeof queue>('queue', setQueue);
+    void load<typeof categories>('categories', setCategories);
+    void load<typeof bugs>('bugs', setBugs);
+  }, []);
 
   useEffect(() => {
     fetchData();
     const interval = setInterval(fetchData, 10000);
-    return () => clearInterval(interval);
-  }, []);
+    return () => {
+      clearInterval(interval);
+      refresh.current?.abort();
+    };
+  }, [fetchData]);
 
   const handleUpload = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -96,7 +106,10 @@ const Admin = () => {
       setDescription('');
       fetchData();
     } catch (err) {
+      const message = isAxiosError(err) && err.response?.data?.error;
+      setError(message || 'Upload failed. Please try again.');
       setStatus('error');
+      fetchData();
     }
   };
 
@@ -259,6 +272,10 @@ const Admin = () => {
         </div>
       </header>
 
+      {unavailable.length > 0 && (
+        <p role="status">Couldn’t refresh {unavailable.join(', ')}. Retrying automatically.</p>
+      )}
+
       {tab === 'upload' && (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-12">
           <section className="glass rounded-3xl p-8 border-record/20 border">
@@ -317,16 +334,18 @@ const Admin = () => {
           <section className="space-y-8">
             <div className="glass rounded-3xl p-8">
               <h3 className="text-slate-400 font-black uppercase text-xs tracking-[0.2em] mb-6 italic">Queue Monitor</h3>
-              <div className="space-y-6">
-                <div className="flex justify-between text-[10px] font-black uppercase tracking-widest">
-                  <span className="text-green-500">Active: {queue?.stats?.active || 0}</span>
-                  <span className="text-slate-400">Waiting: {queue?.stats?.waiting || 0}</span>
-                  <span className="text-record">Failed: {queue?.stats?.failed || 0}</span>
+              {unavailable.includes('queue') ? <p>Queue statistics are unavailable.</p> : queue ? (
+                <div className="space-y-6">
+                  <div className="flex justify-between text-[10px] font-black uppercase tracking-widest">
+                    <span className="text-green-500">Active: {queue?.stats?.active || 0}</span>
+                    <span className="text-slate-400">Waiting: {queue?.stats?.waiting || 0}</span>
+                    <span className="text-record">Failed: {queue?.stats?.failed || 0}</span>
+                  </div>
+                  <div className="h-1.5 w-full bg-onyx rounded-full overflow-hidden">
+                    <div className={`h-full bg-record ${(queue?.stats?.active > 0) ? 'animate-pulse w-full' : 'w-0'}`} />
+                  </div>
                 </div>
-                <div className="h-1.5 w-full bg-onyx rounded-full overflow-hidden">
-                  <div className={`h-full bg-record ${(queue?.stats?.active > 0) ? 'animate-pulse w-full' : 'w-0'}`} />
-                </div>
-              </div>
+              ) : <p>Loading queue statistics…</p>}
             </div>
           </section>
         </div>
@@ -373,6 +392,7 @@ const Admin = () => {
                 </td>
                 <td className="p-6">
                   <button 
+                    disabled={!['PUBLIC', 'HIDDEN'].includes(v.status) || (v.status === 'HIDDEN' && !v.hlsPath)}
                     onClick={() => updateVideo(v.id, { status: v.status === 'PUBLIC' ? 'HIDDEN' : 'PUBLIC' })}
                     className={`text-[10px] font-black px-2 py-1 rounded uppercase transition-all ${v.status === 'PUBLIC' ? 'bg-green-500/20 text-green-500' : 'bg-record/20 text-record'}`}
                   >

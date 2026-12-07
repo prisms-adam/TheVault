@@ -2,7 +2,8 @@ const express = require('express');
 const router = express.Router();
 const prisma = require('../db');
 const { authenticate, authorizeAdmin } = require('../middleware/auth');
-const { videoQueue } = require('../queues');
+const { videoQueue, connection } = require('../queues');
+const enqueueVideo = require('../enqueue-video');
 const {
   authenticatedUserSelect,
   publicAuthorSelect,
@@ -32,13 +33,22 @@ const { getUploadDir } = require('../config');
 // PATCH /api/admin/videos/:id - Update status/pinning/metadata
 router.patch('/videos/:id', async (req, res) => {
   const { status, isFeatured, isNew, title, description, tags } = req.body;
+  if (status !== undefined && !['PUBLIC', 'HIDDEN'].includes(status)) {
+    return res.status(400).json({ error: 'Choose Public or Hidden for video visibility.' });
+  }
+  const where = { id: req.params.id };
+  if (status !== undefined) where.status = { in: ['PUBLIC', 'HIDDEN'] };
+  if (status === 'PUBLIC') where.hlsPath = { not: '' };
   try {
     const updated = await prisma.video.update({
-      where: { id: req.params.id },
+      where,
       data: { status, isFeatured, isNew, title, description, tags }
     });
     res.json(updated);
   } catch (error) {
+    if (error.code === 'P2025' && status !== undefined) {
+      return res.status(409).json({ error: 'Only a finished video with a playlist can be published.' });
+    }
     res.status(500).json({ error: 'Internal server error' });
   }
 });
@@ -58,12 +68,9 @@ router.post('/videos/:id/retry', async (req, res) => {
       data: { status: 'PROCESSING' }
     });
 
-    // Add to queue
-    await videoQueue.add('process-video', {
-      videoId: video.id,
-      filePath: video.originalPath,
-      originalName: video.title,
-    });
+    if (!await enqueueVideo(video, video.title)) {
+      return res.status(503).json({ error: 'Transcoding could not be queued. The original is available to retry.' });
+    }
 
     res.json({ message: 'Video re-queued for transcoding' });
   } catch (error) {
@@ -100,6 +107,7 @@ router.delete('/videos/:id', async (req, res) => {
 // GET /api/admin/queue - Monitor job status
 router.get('/queue', async (req, res) => {
   try {
+    if (connection.status !== 'ready') return res.status(503).json({ error: 'Queue unavailable' });
     const jobs = await videoQueue.getJobs(['active', 'waiting', 'completed', 'failed']);
     const stats = await videoQueue.getJobCounts();
     res.json({ stats, jobs: jobs.slice(0, 50) }); // Send last 50 jobs

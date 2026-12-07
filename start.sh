@@ -7,6 +7,15 @@ if [ "$EUID" -eq 0 ]; then
     export PATH="$USER_HOME/.nvm/versions/node/v24.12.0/bin:$PATH"
 fi
 
+# Serialize launches from this checkout without touching other services.
+cd -- "$(dirname -- "$0")" || exit 1
+mkdir -p .local || exit 1
+exec 9>.local/start.lock || exit 1
+if ! flock -n 9; then
+    echo "Could not acquire TheVault's startup lock. Check for a running launcher." >&2
+    exit 1
+fi
+
 # Configuration
 API_DIR="."
 FRONTEND_DIR="./frontend"
@@ -17,12 +26,6 @@ RED='\033[0;31m'
 NC='\033[0m' # No Color
 
 echo "🚀 Starting The Vault Services..."
-
-# 0. Cleanup any existing instances
-echo "Cleaning up existing processes..."
-pkill -f "node"
-pkill -f "redis-server"
-sleep 2
 
 # 1. Check for .env file
 if [ ! -f "$API_DIR/.env" ]; then
@@ -89,9 +92,9 @@ if ! pgrep -x "redis-server" > /dev/null && ! pgrep -x "valkey-server" > /dev/nu
     # Fallback to manual start if still not running
     if ! pgrep -x "redis-server" > /dev/null && ! pgrep -x "valkey-server" > /dev/null; then
         if command -v redis-server > /dev/null; then
-            redis-server --daemonize yes
+            redis-server --daemonize yes 9>&-
         elif command -v valkey-server > /dev/null; then
-            valkey-server --daemonize yes
+            valkey-server --daemonize yes 9>&-
         else
             echo -e "${RED}❌ Redis/Valkey binary not found.${NC}"
         fi
@@ -139,17 +142,6 @@ else
     echo -e "${GREEN}✅ Database found.${NC}"
 fi
 
-# Function to kill all background processes on exit
-cleanup() {
-    echo -e "\n${RED}🛑 Stopping all services...${NC}"
-    # Kill the process group to ensure all children are stopped
-    kill $(jobs -p) 2>/dev/null
-    exit
-}
-
-# Trap Ctrl+C and other termination signals
-trap cleanup SIGINT SIGTERM
-
 # 4. Build and Start services
 echo -e "${GREEN}📦 Building Frontend for production...${NC}"
 if ! (cd "$FRONTEND_DIR" && npm install --silent && npm run build); then
@@ -158,10 +150,25 @@ if ! (cd "$FRONTEND_DIR" && npm install --silent && npm run build); then
 fi
 
 echo -e "${GREEN}📡 Starting Backend (API & Frontend Host)...${NC}"
-npm run dev &
+# Each service and its npm/Node children share a dedicated process group.
+set -m
+service_groups=()
+cleanup() {
+    for pid in "${service_groups[@]}"; do
+        kill -TERM -- "-$pid" 2>/dev/null || true
+    done
+    wait
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+npm run dev 9>&- &
+service_groups+=("$!")
 
 echo -e "${GREEN}⚙️  Starting Worker (Transcoding)...${NC}"
-npm run worker &
+npm run worker 9>&- &
+service_groups+=("$!")
 
 # 5. Detect LAN IP
 LAN_IP=$(hostname -I | awk '{print $1}')
@@ -175,5 +182,5 @@ fi
 echo "--------------------------------------------------"
 echo "Press Ctrl+C to stop all services."
 
-# Wait for all background processes
-wait
+# Stop the companion service when either process exits.
+wait -n
