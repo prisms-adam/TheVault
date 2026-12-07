@@ -26,14 +26,11 @@ const startWorker = () => {
 
   const worker = new Worker('video-processing', async (job) => {
     const { videoId, filePath } = job.data;
-    const baseUploadDir = await getUploadDir();
-    const outputDir = path.join(baseUploadDir, videoId);
-    
-    if (!fs.existsSync(outputDir)) {
-      fs.mkdirSync(outputDir, { recursive: true });
-    }
-
     try {
+      const baseUploadDir = await getUploadDir();
+      const outputDir = path.join(baseUploadDir, videoId);
+      fs.mkdirSync(outputDir, { recursive: true });
+
       // 1. Get Technical Metadata
       const metadata = await new Promise((resolve, reject) => {
         ffmpeg.ffprobe(filePath, (err, metadata) => {

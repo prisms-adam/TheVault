@@ -5,7 +5,7 @@ const path = require('path');
 const { v4: uuidv4 } = require('uuid');
 const prisma = require('../db');
 const { authenticate, authorizeAdmin } = require('../middleware/auth');
-const { videoQueue } = require('../queues');
+const enqueueVideo = require('../enqueue-video');
 const { publicAuthorSelect, toPublicAuthor } = require('../auth/userDto');
 
 const storage = multer.diskStorage({
@@ -67,12 +67,9 @@ router.post('/upload', authenticate, authorizeAdmin, (req, res, next) => {
       },
     });
 
-    // Add to processing queue
-    await videoQueue.add('process-video', {
-      videoId: video.id,
-      filePath: req.file.path,
-      originalName: req.file.originalname,
-    });
+    if (!await enqueueVideo(video, req.file.originalname)) {
+      return res.status(503).json({ videoId: video.id, error: 'Upload saved. Retry transcoding from the Videos tab when the queue is available.' });
+    }
 
     res.status(201).json({ 
       message: 'Video uploaded and queued for processing', 
@@ -128,6 +125,7 @@ router.get('/:id', async (req, res) => {
     }));
     res.json(video);
   } catch (error) {
+    if (error.code === 'P2025') return res.status(404).json({ error: 'Video not found' });
     res.status(500).json({ error: 'Internal server error' });
   }
 });

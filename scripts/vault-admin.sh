@@ -3,8 +3,8 @@
 # The Vault - Sponsor Maintenance Tool
 # For Fedora 43+
 
-PROJECT_DIR="/home/$(whoami)/TheVault" # Update this to your actual path
-BACKUP_DIR="/mnt/backups/thevault" # Update this to your external drive path
+PROJECT_DIR=$(cd -- "$(dirname -- "$0")/.." && pwd) || exit 1
+BACKUP_DIR=${BACKUP_DIR:-/mnt/backups/thevault}
 
 RED='\033[0;31m'
 GREEN='\033[0;32m'
@@ -13,17 +13,10 @@ NC='\033[0m' # No Color
 echo -e "${RED}--- THE VAULT SPONSOR TOOL ---${NC}"
 
 case "$1" in
-  backup)
-    echo "Initializing Backup..."
-    mkdir -p "$BACKUP_DIR"
-    TIMESTAMP=$(date +%Y%m%d_%H%M%S)
-    zip -r "$BACKUP_DIR/vault_backup_$TIMESTAMP.zip" "$PROJECT_DIR/dev.db" "$PROJECT_DIR/uploads"
-    echo -e "${GREEN}Backup compressed to $BACKUP_DIR${NC}"
-    ;;
-  clean)
-    echo "Purging temporary buffers..."
-    rm -rf "$PROJECT_DIR/temp/*"
-    echo -e "${GREEN}Cache purged.${NC}"
+  backup|clean)
+    cd -- "$PROJECT_DIR" || exit 1
+    database_url=$(node -r dotenv/config -p 'process.env.DATABASE_URL || "file:./dev.db"' dotenv_config_quiet=true) || exit 1
+    exec python3 scripts/maintenance.py "$1" "$database_url" "$BACKUP_DIR"
     ;;
   restart)
     echo "Restarting Studio Services..."

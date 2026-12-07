@@ -122,8 +122,8 @@ Use the included bash script for maintenance tasks:
 ```bash
 ./scripts/vault-admin.sh {backup|clean|restart|ip}
 ```
-- **backup:** Zip the database and uploads folder.
-- **clean:** Purge the temporary upload buffer.
+- **backup:** Save a verified ZIP of the configured SQLite database and media directory. The ZIP contains `prisma/dev.db` and `uploads/`. Restore those to the database and media paths used by your installation. Set `BACKUP_DIR` to choose the destination.
+- **clean:** Remove temporary files older than 24 hours. Originals needed by processing or failed videos are kept for retries.
 - **restart:** Cycle the systemd services.
 - **ip:** Scan the LAN for the server address.
 
