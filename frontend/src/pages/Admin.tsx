@@ -232,12 +232,12 @@ const Admin = () => {
 
   return (
     <div className="max-w-6xl mx-auto space-y-12">
-      <header className="flex flex-col md:flex-row md:items-end justify-between gap-6">
+      <header className="flex flex-col lg:flex-row lg:items-end justify-between gap-6">
         <div>
-          <h1 className="text-5xl font-black uppercase tracking-tighter mb-2 italic">ADMIN CONSOLE</h1>
+          <h1 className="text-4xl sm:text-5xl font-black uppercase tracking-tighter mb-2 italic">ADMIN CONSOLE</h1>
           <p className="text-slate-500 uppercase text-[10px] font-black tracking-[0.3em] ml-1">Master Control & Video Ingestion</p>
         </div>
-        <div className="flex gap-2 glass p-1 rounded-xl">
+        <div className="grid grid-cols-3 gap-1 glass p-1 rounded-xl sm:flex sm:flex-wrap">
           {[
             { id: 'upload', label: 'Queue Monitor' },
             { id: 'videos', label: 'Videos' },
@@ -249,7 +249,8 @@ const Admin = () => {
             <button
               key={t.id}
               onClick={() => setTab(t.id as any)}
-              className={`px-4 py-2 rounded-lg text-[10px] font-black uppercase tracking-widest transition-all ${
+              aria-pressed={tab === t.id}
+              className={`min-h-11 px-2 sm:px-4 py-2 rounded-lg text-[10px] font-black uppercase tracking-widest transition-all ${
                 tab === t.id ? 'bg-record text-white shadow-lg' : 'hover:bg-white/5 text-slate-400'
               }`}
             >
@@ -278,10 +279,10 @@ const Admin = () => {
                 <input type="file" onChange={(e) => {
                   setFile(e.target.files?.[0] || null);
                   setError(null);
-                }} className="absolute inset-0 opacity-0 cursor-pointer z-10" />
+                }} className="absolute inset-0 h-full w-full opacity-0 cursor-pointer z-10" />
                 <div className={`border-2 border-dashed rounded-2xl p-8 flex flex-col items-center justify-center transition-all bg-white/[0.02] ${error ? 'border-record/50 bg-record/5' : 'border-white/10 group-hover:border-record/30'}`}>
                   <Upload className={`${error ? 'text-record' : 'text-slate-600'} mb-4 group-hover:text-record transition-colors`} />
-                  <span className={`text-xs font-black uppercase tracking-widest ${error ? 'text-record' : 'text-slate-400'}`}>
+                  <span className={`max-w-full wrap-anywhere text-center text-xs font-black uppercase tracking-widest ${error ? 'text-record' : 'text-slate-400'}`}>
                     {file ? file.name : "Select High-Bitrate Master (Max 5GB)"}
                   </span>
                   {error && <span className="text-[10px] font-bold text-record mt-2 uppercase tracking-tighter">{error}</span>}
@@ -333,7 +334,7 @@ const Admin = () => {
       )}
 
       {tab === 'videos' && (
-        <div className="glass rounded-3xl overflow-hidden border border-white/5">
+        <div className="glass overflow-x-auto rounded-3xl border border-white/5">
           <table className="w-full text-left border-collapse">
             <thead>
               <tr className="bg-white/5 text-[10px] font-black uppercase tracking-widest text-slate-500">
@@ -435,7 +436,7 @@ const Admin = () => {
             </div>
           </section>
 
-          <div className="glass rounded-3xl overflow-hidden border border-white/5">
+          <div className="glass overflow-x-auto rounded-3xl border border-white/5">
             <table className="w-full text-left border-collapse">
               <thead>
                 <tr className="bg-white/5 text-[10px] font-black uppercase tracking-widest text-slate-500">
@@ -475,7 +476,7 @@ const Admin = () => {
       )}
 
       {tab === 'users' && (
-        <div className="glass rounded-3xl overflow-hidden border border-white/5">
+        <div className="glass overflow-x-auto rounded-3xl border border-white/5">
           <table className="w-full text-left border-collapse">
             <thead>
               <tr className="bg-white/5 text-[10px] font-black uppercase tracking-widest text-slate-500">
@@ -675,7 +676,7 @@ const Admin = () => {
       )}
 
       {tab === 'comments' && (
-        <div className="glass rounded-3xl overflow-hidden border border-white/5">
+        <div className="glass overflow-x-auto rounded-3xl border border-white/5">
           <table className="w-full text-left border-collapse">
             <thead>
               <tr className="bg-white/5 text-[10px] font-black uppercase tracking-widest text-slate-500">

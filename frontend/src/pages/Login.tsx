@@ -74,8 +74,8 @@ const Login = () => {
   };
 
   return (
-    <div className="mx-auto mt-20 max-w-md">
-      <div className="glass rounded-3xl border border-record/20 p-10 shadow-2xl">
+    <div className="mx-auto sm:mt-20 max-w-md">
+      <div className="glass rounded-3xl border border-record/20 p-5 sm:p-10 shadow-2xl">
         <header className="mb-8 text-center">
           <div className="mx-auto mb-4 flex h-16 w-16 items-center justify-center rounded-2xl border border-record/30 bg-record/20">
             {isLogin ? <ShieldCheck className="text-record" size={32} /> : <UserPlus className="text-record" size={32} />}
@@ -158,7 +158,7 @@ const Login = () => {
               <button
                 type="button"
                 onClick={() => setIsLogin(!isLogin)}
-                className="w-full text-[10px] font-black uppercase tracking-[0.2em] text-slate-500 transition-colors hover:text-white"
+                className="min-h-11 w-full text-[10px] font-black uppercase tracking-[0.2em] text-slate-500 transition-colors hover:text-white"
               >
                 {isLogin ? 'Need a local account? Register' : 'Already registered? Login'}
               </button>

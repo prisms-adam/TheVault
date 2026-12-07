@@ -4,6 +4,10 @@ import { Maximize, Minimize, Settings } from 'lucide-react';
 import Danmaku from './Danmaku';
 import type { DanmakuUser } from '../lib/danmaku';
 
+interface SafariVideoElement extends HTMLVideoElement {
+  webkitEnterFullscreen?: () => void;
+}
+
 interface Props {
   src: string;
   poster?: string;
@@ -12,7 +16,7 @@ interface Props {
 }
 
 const VideoPlayer: React.FC<Props> = ({ src, poster, videoId, user }) => {
-  const videoRef = useRef<HTMLVideoElement>(null);
+  const videoRef = useRef<SafariVideoElement>(null);
   const hlsRef = useRef<Hls | null>(null);
   const [playerElement, setPlayerElement] = useState<HTMLDivElement | null>(null);
   const [levels, setLevels] = useState<{ id: number; name: string }[]>([]);
@@ -76,9 +80,19 @@ const VideoPlayer: React.FC<Props> = ({ src, poster, videoId, user }) => {
   }, [playerElement]);
 
   useEffect(() => {
+    if (!playerElement) return;
+    const video = videoRef.current;
     const updateFullscreen = () => setIsFullscreen(document.fullscreenElement === playerElement);
+    const enterNative = () => setIsFullscreen(true);
+    const exitNative = () => setIsFullscreen(false);
     document.addEventListener('fullscreenchange', updateFullscreen);
-    return () => document.removeEventListener('fullscreenchange', updateFullscreen);
+    video?.addEventListener('webkitbeginfullscreen', enterNative);
+    video?.addEventListener('webkitendfullscreen', exitNative);
+    return () => {
+      document.removeEventListener('fullscreenchange', updateFullscreen);
+      video?.removeEventListener('webkitbeginfullscreen', enterNative);
+      video?.removeEventListener('webkitendfullscreen', exitNative);
+    };
   }, [playerElement]);
 
   const changeLevel = (levelId: number) => {
@@ -95,8 +109,12 @@ const VideoPlayer: React.FC<Props> = ({ src, poster, videoId, user }) => {
     try {
       if (document.fullscreenElement === playerElement) {
         await document.exitFullscreen();
-      } else {
+      } else if (document.fullscreenEnabled && playerElement.requestFullscreen) {
         await playerElement.requestFullscreen();
+      } else if (videoRef.current?.webkitEnterFullscreen) {
+        videoRef.current.webkitEnterFullscreen();
+      } else {
+        setFullscreenError('Fullscreen is unavailable in this browser.');
       }
     } catch {
       setFullscreenError('Fullscreen is unavailable in this browser.');
@@ -105,7 +123,7 @@ const VideoPlayer: React.FC<Props> = ({ src, poster, videoId, user }) => {
 
   return (
     <div>
-      <div ref={setPlayerElement} data-testid="video-container" className="relative w-full aspect-video bg-black rounded-xl overflow-hidden shadow-2xl group">
+      <div ref={setPlayerElement} data-testid="video-container" className="relative w-full aspect-video [container-type:size] bg-black rounded-xl overflow-hidden shadow-2xl group">
         <video
           ref={videoRef}
           poster={poster}
@@ -115,11 +133,11 @@ const VideoPlayer: React.FC<Props> = ({ src, poster, videoId, user }) => {
           playsInline
         />
 
-        <div className="absolute top-4 right-4 z-30 flex items-start gap-2 opacity-100 md:opacity-0 md:group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
+        <div className="absolute top-2 right-2 z-30 sm:top-4 sm:right-4 flex items-start gap-2 opacity-100 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
           <button
             type="button"
             onClick={() => void toggleFullscreen()}
-            className="p-2 bg-black/50 hover:bg-black/80 text-white rounded-full transition-all border border-white/10 backdrop-blur-sm"
+            className="grid size-11 place-items-center bg-black/50 hover:bg-black/80 text-white rounded-full transition-all border border-white/10 backdrop-blur-sm"
             aria-label={isFullscreen ? 'Exit fullscreen' : 'Enter fullscreen'}
             title={isFullscreen ? 'Exit fullscreen' : 'Fullscreen'}
           >
@@ -130,7 +148,7 @@ const VideoPlayer: React.FC<Props> = ({ src, poster, videoId, user }) => {
             <div className="relative">
               <button
                 onClick={() => setShowSettings(!showSettings)}
-                className="p-2 bg-black/50 hover:bg-black/80 text-white rounded-full transition-all border border-white/10 backdrop-blur-sm"
+                className="grid size-11 place-items-center bg-black/50 hover:bg-black/80 text-white rounded-full transition-all border border-white/10 backdrop-blur-sm"
                 aria-label="Video quality"
                 aria-expanded={showSettings}
               >
@@ -138,7 +156,7 @@ const VideoPlayer: React.FC<Props> = ({ src, poster, videoId, user }) => {
               </button>
 
               {showSettings && (
-                <div className="absolute right-0 mt-2 w-32 bg-onyx/95 border border-white/10 rounded-xl overflow-hidden shadow-2xl backdrop-blur-md">
+                <div className="absolute right-0 mt-1 max-h-[calc(100cqh-3.75rem)] overflow-y-auto w-32 bg-onyx/95 border border-white/10 rounded-xl shadow-2xl backdrop-blur-md">
                   <div className="px-3 py-2 border-b border-white/5 text-[9px] font-black uppercase tracking-widest text-slate-500">
                     Quality
                   </div>

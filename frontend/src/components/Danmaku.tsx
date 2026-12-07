@@ -330,7 +330,7 @@ export default function Danmaku({ videoId, user, videoRef, overlayWidth, overlay
         </div>
 
         <form onSubmit={sendDanmaku} className="flex flex-wrap items-center gap-2">
-          <div className="relative min-w-[220px] flex-1">
+          <div className="relative min-w-0 basis-full sm:min-w-[220px] sm:flex-1">
             <input
               value={text}
               onChange={(event) => setText(Array.from(event.target.value).slice(0, 80).join(''))}

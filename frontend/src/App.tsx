@@ -26,8 +26,8 @@ const Navbar = () => {
   };
 
   return (
-    <nav className="glass sticky top-0 z-50 flex items-center justify-between border-b border-white/5 px-3 py-4 sm:px-6">
-      <Link to="/" className="group flex shrink-0 items-center gap-2 text-lg font-black uppercase italic tracking-tighter sm:gap-3 sm:text-2xl">
+    <nav className="glass sticky top-0 z-50 flex items-center justify-between border-b border-white/5 px-3 py-2 sm:px-6 sm:py-4">
+      <Link to="/" className="group flex min-h-11 shrink-0 items-center gap-2 text-lg font-black uppercase italic tracking-tighter sm:gap-3 sm:text-2xl">
         <div className="w-4 h-4 rounded-full bg-record animate-pulse shadow-[0_0_15px_rgba(190,18,60,0.8)]" />
         <span className="transition-colors group-hover:text-record"><span className="hidden sm:inline">THE AVC </span>VAULT</span>
       </Link>
@@ -38,20 +38,20 @@ const Navbar = () => {
         {user ? (
           <div className="flex min-w-0 items-center gap-2 sm:gap-6">
             {user.isAdmin && (
-              <Link to="/admin" className="glass group flex items-center gap-2 rounded-lg p-2 transition-all hover:bg-record sm:px-3">
+              <Link to="/admin" aria-label="Admin console" className="glass group flex min-h-11 min-w-11 justify-center items-center gap-2 rounded-lg p-2 transition-all hover:bg-record sm:px-3">
                 <Database size={16} className="group-hover:text-white" />
                 <span className="hidden group-hover:text-white sm:inline">Admin</span>
               </Link>
             )}
             <div className="flex min-w-0 items-center gap-2 border-l border-white/10 pl-2 sm:gap-3 sm:pl-4">
               <AuthorIdentity author={user} compact className="max-w-24 text-slate-400 italic sm:max-w-48" />
-              <button onClick={logout} className="p-2 glass rounded-lg hover:text-record transition-all">
+              <button onClick={logout} aria-label="Sign out" className="grid size-11 shrink-0 place-items-center p-2 glass rounded-lg hover:text-record transition-all">
                 <LogOut size={16} />
               </button>
             </div>
           </div>
         ) : (
-          <Link to="/login" className="px-4 py-2 glass rounded-lg hover:bg-white/10 transition-all flex items-center gap-2">
+          <Link to="/login" className="min-h-11 px-4 py-2 glass rounded-lg hover:bg-white/10 transition-all flex items-center gap-2">
             <User size={14} /> Access
           </Link>
         )}
@@ -63,9 +63,9 @@ const Navbar = () => {
 const App = () => {
   return (
     <BrowserRouter basename="/vault">
-      <div className="min-h-screen selection:bg-record selection:text-white flex flex-col">
+      <div className="min-h-dvh selection:bg-record selection:text-white flex flex-col">
         <Navbar />
-        <main className="container mx-auto px-6 py-10 flex-grow">
+        <main className="container mx-auto min-w-0 px-4 py-6 sm:px-6 sm:py-10 flex-grow">
           <Routes>
             <Route path="/" element={<Home />} />
             <Route path="/video/:id" element={<VideoView />} />

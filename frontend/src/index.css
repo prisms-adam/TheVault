@@ -19,3 +19,11 @@
 .glass {
   @apply bg-white/5 backdrop-blur-md border border-white/10;
 }
+
+/* Keep Safari at the current zoom when the on-screen keyboard opens. */
+@media (pointer: coarse) {
+  input:not([type]), input:is([type="text"], [type="password"], [type="number"], [type="search"]),
+  select, textarea {
+    font-size: 1rem;
+  }
+}

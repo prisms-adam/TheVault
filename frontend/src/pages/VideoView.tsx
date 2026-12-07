@@ -104,10 +104,12 @@ const VideoView = () => {
         />
         
         {/* Engagement Bar */}
-        <div className="mt-4 flex flex-wrap items-center justify-between gap-4">
+        <div className="relative mt-4 flex flex-wrap items-center justify-between gap-4">
           <div className="flex flex-wrap items-center gap-2">
-            <div className="relative">
+            <div>
               <button 
+                aria-label="Add a reaction"
+                aria-expanded={showPicker}
                 onClick={() => user ? setShowPicker(!showPicker) : alert('Please login to react')}
                 className="p-2 glass rounded-full hover:bg-white/10 transition-all text-slate-400 hover:text-white flex items-center gap-1 group"
               >
@@ -116,11 +118,13 @@ const VideoView = () => {
               </button>
               
               {showPicker && user && (
-                <div className="absolute top-full left-0 mt-2 z-50">
+                <div className="absolute top-full left-0 mt-2 z-50 w-full max-w-[350px]">
                   <div className="fixed inset-0" onClick={() => setShowPicker(false)} />
                   <div className="relative shadow-2xl border border-white/10 rounded-2xl overflow-hidden">
                     <EmojiPicker 
                       theme={Theme.DARK}
+                      width="100%"
+                      height="min(450px, 65dvh)"
                       onEmojiClick={(emojiData) => addReaction(emojiData.emoji)}
                       lazyLoadEmojis={true}
                     />
@@ -166,18 +170,18 @@ const VideoView = () => {
         <div className="mt-8">
           <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 mb-4">
             <div>
-              <h1 className="text-4xl font-black uppercase tracking-tighter italic">{video.title}</h1>
-              <div className="flex items-center gap-4 text-[10px] font-black uppercase tracking-[0.2em] text-slate-500 mt-2">
+              <h1 className="wrap-anywhere text-3xl sm:text-4xl font-black uppercase tracking-tighter italic">{video.title}</h1>
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-[10px] font-black uppercase tracking-[0.2em] text-slate-500 mt-2">
                 <span className="flex items-center gap-1.5 text-record"><Eye size={12} /> {video.views} Views</span>
                 {video.tags && video.tags.split(',').map(tag => (
-                  <span key={tag} className="flex items-center gap-1 bg-white/5 px-2 py-0.5 rounded text-slate-400">
-                    <Hash size={10} /> {tag.trim()}
+                  <span key={tag} className="inline-block max-w-full wrap-anywhere bg-white/5 px-2 py-0.5 rounded text-slate-400">
+                    <Hash size={10} className="mr-1 inline-block" /> {tag.trim()}
                   </span>
                 ))}
               </div>
             </div>
           </div>
-          <div className="text-slate-400 text-lg leading-relaxed glass p-6 rounded-2xl prose prose-invert max-w-none">
+          <div className="overflow-x-auto wrap-anywhere text-slate-400 text-lg leading-relaxed glass p-6 rounded-2xl prose prose-invert max-w-none">
             {video.description ? (
               <ReactMarkdown remarkPlugins={[remarkGfm]}>
                 {video.description}
@@ -212,7 +216,7 @@ const VideoView = () => {
                   )}
                 </div>
               </div>
-              <p className="text-sm text-slate-200">{c.text}</p>
+              <p className="wrap-anywhere text-sm text-slate-200">{c.text}</p>
             </div>
           ))}
         </div>
