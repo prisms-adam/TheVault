@@ -1,8 +1,10 @@
 const express = require('express');
 const { randomUUID } = require('crypto');
 const prisma = require('../db');
-const { authenticate } = require('../middleware/auth');
+const { authenticate, canModerate } = require('../middleware/auth');
+const { publicVideoWhere } = require('../episodes');
 const { publicAuthorSelect, toPublicAuthor } = require('../auth/userDto');
+const { containsProfanity, isBlank, profanityError } = require('../moderation/profanity');
 
 const router = express.Router();
 const MODES = new Set(['scroll', 'top', 'bottom']);
@@ -26,7 +28,7 @@ function validateDanmaku(body, duration) {
   }
 
   const text = body.text.trim();
-  if (!text) {
+  if (isBlank(text)) {
     return { error: 'Danmaku text cannot be empty' };
   }
   if (Array.from(text).length > 80) {
@@ -68,7 +70,7 @@ function validateDanmaku(body, duration) {
 
 async function findPublicVideo(videoId) {
   return prisma.video.findFirst({
-    where: { id: videoId, status: 'PUBLIC' },
+    where: { id: videoId, ...publicVideoWhere },
     select: { id: true, duration: true },
   });
 }
@@ -106,6 +108,8 @@ router.post('/:videoId', authenticate, async (req, res) => {
     if (validation.error) {
       return res.status(400).json({ error: validation.error });
     }
+
+    if (containsProfanity(validation.data.text)) return res.status(400).json(profanityError);
 
     const id = randomUUID();
     const createdAt = new Date();
@@ -147,7 +151,7 @@ router.delete('/:id', authenticate, async (req, res) => {
     if (!danmaku) {
       return res.status(404).json({ error: 'Danmaku not found' });
     }
-    if (danmaku.userId !== req.user.id && !req.user.isAdmin) {
+    if (danmaku.userId !== req.user.id && !canModerate(req.user)) {
       return res.status(403).json({ error: 'Forbidden: You can only delete your own danmaku' });
     }
 

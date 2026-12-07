@@ -1,6 +1,7 @@
 const express = require('express');
 const router = express.Router();
 const prisma = require('../db');
+const { publicVideoWhere } = require('../episodes');
 const { authenticate } = require('../middleware/auth');
 
 // POST /api/votes/:videoId
@@ -14,6 +15,8 @@ router.post('/:videoId', authenticate, async (req, res) => {
   }
 
   try {
+    const video = await prisma.video.findFirst({ where: { id: videoId, ...publicVideoWhere }, select: { id: true } });
+    if (!video) return res.status(404).json({ error: 'Video not found' });
     const existing = await prisma.vote.findUnique({
       where: {
         userId_videoId: { userId, videoId }

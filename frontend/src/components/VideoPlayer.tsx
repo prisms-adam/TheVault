@@ -9,16 +9,29 @@ interface Props {
   poster?: string;
   videoId: string;
   user: DanmakuUser | null;
+  autoPlay?: boolean;
+  onEnded?: () => void;
+  draftRef: React.RefObject<HTMLInputElement | null>;
 }
 
-const VideoPlayer: React.FC<Props> = ({ src, poster, videoId, user }) => {
+type WebKitDocument = Document & {
+  webkitFullscreenElement?: Element;
+  webkitExitFullscreen?: () => void;
+};
+
+function fullscreenElement() {
+  return document.fullscreenElement ?? (document as WebKitDocument).webkitFullscreenElement;
+}
+
+const VideoPlayer: React.FC<Props> = ({ src, poster, videoId, user, autoPlay, onEnded, draftRef }) => {
   const videoRef = useRef<HTMLVideoElement>(null);
   const hlsRef = useRef<Hls | null>(null);
   const [playerElement, setPlayerElement] = useState<HTMLDivElement | null>(null);
   const [levels, setLevels] = useState<{ id: number; name: string }[]>([]);
   const [currentLevel, setCurrentLevel] = useState<number>(-1); // -1 is auto
   const [showSettings, setShowSettings] = useState(false);
-  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [fullscreen, setFullscreen] = useState<'inline' | 'native' | 'viewport'>('inline');
+  const isFullscreen = fullscreen !== 'inline';
   const [playerSize, setPlayerSize] = useState({ width: 0, height: 0 });
   const [fullscreenError, setFullscreenError] = useState('');
 
@@ -76,10 +89,33 @@ const VideoPlayer: React.FC<Props> = ({ src, poster, videoId, user }) => {
   }, [playerElement]);
 
   useEffect(() => {
-    const updateFullscreen = () => setIsFullscreen(document.fullscreenElement === playerElement);
+    if (!playerElement) return;
+    const updateFullscreen = () => setFullscreen(fullscreenElement() === playerElement ? 'native' : 'inline');
+    const useViewport = () => setFullscreen('viewport');
     document.addEventListener('fullscreenchange', updateFullscreen);
-    return () => document.removeEventListener('fullscreenchange', updateFullscreen);
+    document.addEventListener('webkitfullscreenchange', updateFullscreen);
+    playerElement.addEventListener('webkitfullscreenerror', useViewport);
+    return () => {
+      document.removeEventListener('fullscreenchange', updateFullscreen);
+      document.removeEventListener('webkitfullscreenchange', updateFullscreen);
+      playerElement.removeEventListener('webkitfullscreenerror', useViewport);
+    };
   }, [playerElement]);
+
+  useEffect(() => {
+    if (fullscreen !== 'viewport') return;
+    const root = document.documentElement;
+    const previousOverflow = root.style.overflow;
+    root.style.overflow = 'hidden';
+    const exit = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setFullscreen('inline');
+    };
+    document.addEventListener('keydown', exit);
+    return () => {
+      root.style.overflow = previousOverflow;
+      document.removeEventListener('keydown', exit);
+    };
+  }, [fullscreen]);
 
   const changeLevel = (levelId: number) => {
     if (hlsRef.current) {
@@ -92,38 +128,72 @@ const VideoPlayer: React.FC<Props> = ({ src, poster, videoId, user }) => {
   const toggleFullscreen = async () => {
     if (!playerElement) return;
     setFullscreenError('');
-    try {
-      if (document.fullscreenElement === playerElement) {
-        await document.exitFullscreen();
-      } else {
-        await playerElement.requestFullscreen();
+    setShowSettings(false);
+    if (fullscreen === 'viewport') {
+      setFullscreen('inline');
+      return;
+    }
+    if (fullscreenElement() === playerElement) {
+      try {
+        if (document.exitFullscreen) await document.exitFullscreen();
+        else (document as WebKitDocument).webkitExitFullscreen?.();
+      } catch {
+        setFullscreenError('Press Esc to exit fullscreen.');
       }
+      return;
+    }
+    // Keep the video and its danmaku in the same container, even in embedded browsers.
+    const player = playerElement as HTMLDivElement & { webkitRequestFullscreen?: () => void };
+    try {
+      if (player.requestFullscreen) await player.requestFullscreen();
+      else if (player.webkitRequestFullscreen) player.webkitRequestFullscreen();
+      else setFullscreen('viewport');
     } catch {
-      setFullscreenError('Fullscreen is unavailable in this browser.');
+      setFullscreen('viewport');
     }
   };
 
   return (
     <div>
-      <div ref={setPlayerElement} data-testid="video-container" className="relative w-full aspect-video bg-black rounded-xl overflow-hidden shadow-2xl group">
+      <div
+        ref={setPlayerElement}
+        data-testid="video-container"
+        data-fullscreen={fullscreen}
+        role="region"
+        aria-label="Video player"
+        tabIndex={0}
+        onKeyDown={(event) => {
+          if (event.key.toLowerCase() === 'f' && !event.repeat && !event.ctrlKey && !event.metaKey && !event.altKey) {
+            event.preventDefault();
+            void toggleFullscreen();
+          }
+        }}
+        className={`overflow-hidden bg-black shadow-2xl ${
+          fullscreen === 'viewport' ? 'fixed inset-0 z-[100] h-dvh w-full' :
+          fullscreen === 'native' ? 'relative h-full w-full' : 'relative w-full aspect-video rounded-xl'
+        }`}
+      >
         <video
           ref={videoRef}
           poster={poster}
+          autoPlay={autoPlay}
+          onEnded={onEnded}
           controls
-          controlsList="nofullscreen"
-          className="w-full h-full"
+          className="block w-full h-full object-contain"
           playsInline
         />
 
-        <div className="absolute top-4 right-4 z-30 flex items-start gap-2 opacity-100 md:opacity-0 md:group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
+        <div className="absolute top-2 right-2 z-30 flex items-center gap-2 sm:top-4 sm:right-4">
           <button
             type="button"
             onClick={() => void toggleFullscreen()}
-            className="p-2 bg-black/50 hover:bg-black/80 text-white rounded-full transition-all border border-white/10 backdrop-blur-sm"
+            className="flex min-h-11 min-w-11 items-center justify-center gap-2 rounded-full border border-white/20 bg-black/60 px-3 text-xs font-semibold text-white backdrop-blur-sm hover:bg-black/85"
             aria-label={isFullscreen ? 'Exit fullscreen' : 'Enter fullscreen'}
-            title={isFullscreen ? 'Exit fullscreen' : 'Fullscreen'}
+            aria-keyshortcuts="F"
+            title={isFullscreen ? 'Exit fullscreen (F)' : 'Fullscreen (F)'}
           >
             {isFullscreen ? <Minimize size={18} /> : <Maximize size={18} />}
+            <span className="hidden sm:inline">{isFullscreen ? 'Exit fullscreen' : 'Fullscreen'}</span>
           </button>
 
           {levels.length > 0 && (
@@ -167,6 +237,8 @@ const VideoPlayer: React.FC<Props> = ({ src, poster, videoId, user }) => {
       </div>
 
       <Danmaku
+        key={videoId}
+        draftRef={draftRef}
         videoId={videoId}
         user={user}
         videoRef={videoRef}

@@ -123,10 +123,9 @@ router.post('/register', requireLocalAuth, async (req, res) => {
     }
 
     const hashedPassword = await bcrypt.hash(password, 10);
-    const userCount = await prisma.user.count();
-    const isAdmin = userCount === 0;
-    const user = await prisma.user.create({
-      data: { username, password: hashedPassword, isAdmin },
+    const user = await prisma.$transaction(async (tx) => {
+      const isAdmin = (await tx.user.count()) === 0;
+      return tx.user.create({ data: { username, password: hashedPassword, isAdmin } });
     });
     const token = createAppToken(user);
     res.cookie('token', token, appCookieOptions());

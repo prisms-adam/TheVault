@@ -1,8 +1,12 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
+import { isAxiosError } from 'axios';
+import { Navigate } from 'react-router-dom';
 import api from '../lib/api';
 import { Upload, Loader2, Trash2, Pin, User as UserIcon, Hash, Plus, RotateCcw, Sparkles, CheckCircle2, Circle } from 'lucide-react';
 import AuthorIdentity from '../components/AuthorIdentity';
-import type { ContentAuthor, UserIdentity } from '../lib/user';
+import EpisodeEditor, { type AdminVideo } from '../components/EpisodeEditor';
+import { canModerate, getUserDisplayName, type ContentAuthor, type UserIdentity } from '../lib/user';
+import { formatDanmakuTime } from '../lib/danmaku';
 
 interface AdminUser extends UserIdentity {
   createdAt: string;
@@ -13,9 +17,77 @@ interface AdminComment {
   text: string;
   user: ContentAuthor;
   video: { title: string };
+  isPinned: boolean;
+}
+
+interface AdminDanmaku extends Omit<AdminComment, 'isPinned'> {
+  time: number;
+  mode: string;
+}
+
+interface Category { id: string; name: string; tagQuery: string; order: number }
+interface BugReport {
+  id: string;
+  title: string;
+  description: string | null;
+  status: 'OPEN' | 'CLOSED';
+  createdAt: string;
+  fixedByUser: ContentAuthor | null;
+  fixedAt: string | null;
+}
+
+const tabs = [
+  { id: 'upload', label: 'Queue Monitor' },
+  { id: 'videos', label: 'Videos' },
+  { id: 'categories', label: 'Categories' },
+  { id: 'users', label: 'Users' },
+  { id: 'comments', label: 'Comments' },
+  { id: 'danmaku', label: 'Danmaku' },
+  { id: 'bugs', label: 'Bug List' },
+] as const;
+
+type Tab = typeof tabs[number]['id'];
+const roleLabels = { user: 'User', moderator: 'Moderator', admin: 'Admin' };
+
+function roleOf(user: UserIdentity) {
+  return user.isAdmin ? 'admin' : user.isModerator ? 'moderator' : 'user';
+}
+
+function reportError(error: unknown, fallback: string) {
+  alert(isAxiosError(error) && error.response?.data?.error || fallback);
 }
 
 const Admin = () => {
+  const [viewer, setViewer] = useState<UserIdentity | null | undefined>(undefined);
+
+  useEffect(() => {
+    let active = true;
+    const checkAccess = async () => {
+      try {
+        const { data } = await api.get('/auth/me');
+        if (active) setViewer(data.user);
+      } catch (error) {
+        if (!active) return;
+        const status = isAxiosError(error) ? error.response?.status : undefined;
+        if (status === 401 || status === 403) setViewer(null);
+        // Preserve a pending upload if an access refresh briefly loses connectivity.
+        else setViewer(previous => previous ?? null);
+      }
+    };
+    void checkAccess();
+    const timer = setInterval(checkAccess, 10000);
+    return () => {
+      active = false;
+      clearInterval(timer);
+    };
+  }, []);
+
+  if (viewer === undefined) return <p role="status">Checking access…</p>;
+  if (!viewer || !canModerate(viewer)) return <Navigate to="/" replace />;
+  return <Console key={viewer.id + roleOf(viewer)} viewer={viewer} />;
+};
+
+const Console = ({ viewer }: { viewer: UserIdentity }) => {
   const [file, setFile] = useState<File | null>(null);
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
@@ -23,44 +95,66 @@ const Admin = () => {
   const [uploadProgress, setUploadProgress] = useState(0);
   const [error, setError] = useState<string | null>(null);
   
-  const [videos, setVideos] = useState<any[]>([]);
+  const [videos, setVideos] = useState<AdminVideo[]>([]);
+  const [uploadEpisode, setUploadEpisode] = useState('');
+  const [editingEpisode, setEditingEpisode] = useState<AdminVideo | null>(null);
+  const roots = videos.filter(video => !video.episodeId);
+  const mains = new Map(roots.map(video => [video.id, video]));
+  const partCounts = new Map<string, number>();
+  for (const { episodeId } of videos) {
+    if (episodeId) partCounts.set(episodeId, (partCounts.get(episodeId) || 0) + 1);
+  }
   const [users, setUsers] = useState<AdminUser[]>([]);
   const [comments, setComments] = useState<AdminComment[]>([]);
-  const [categories, setCategories] = useState<any[]>([]);
-  const [queue, setQueue] = useState<any>(null);
-  const [bugs, setBugs] = useState<any[]>([]);
-  const [tab, setTab] = useState<'upload' | 'videos' | 'categories' | 'users' | 'comments' | 'bugs'>('upload');
+  const [danmaku, setDanmaku] = useState<AdminDanmaku[]>([]);
+  const [loadError, setLoadError] = useState('');
+  const [categories, setCategories] = useState<Category[]>([]);
+  const [queue, setQueue] = useState<{ stats: Record<string, number> } | null>(null);
+  const [bugs, setBugs] = useState<BugReport[]>([]);
+  const [tab, setTab] = useState<Tab>(viewer.isAdmin ? 'upload' : 'comments');
   
   // Video editing state
   const [editingVideo, setEditingVideo] = useState<string | null>(null);
   const [editData, setEditData] = useState({ title: '', description: '', tags: '' });
 
-  const fetchData = async () => {
+  const fetchData = useCallback(async (signal?: AbortSignal) => {
     try {
-      const [vRes, uRes, cRes, qRes, catRes, bugsRes] = await Promise.all([
-        api.get('/admin/videos'),
-        api.get('/admin/users'),
-        api.get('/admin/comments'),
-        api.get('/admin/queue'),
-        api.get('/admin/categories'),
-        api.get('/admin/bugs')
+      if (tab === 'comments' || tab === 'danmaku') {
+        const { data } = await api.get(`/admin/${tab}`, { signal });
+        if (tab === 'comments') setComments(data);
+        else setDanmaku(data);
+        setLoadError('');
+        return;
+      }
+      if (!viewer.isAdmin) return;
+      const [vRes, uRes, qRes, catRes, bugsRes] = await Promise.all([
+        api.get('/admin/videos', { signal }),
+        api.get('/admin/users', { signal }),
+        api.get('/admin/queue', { signal }),
+        api.get('/admin/categories', { signal }),
+        api.get('/admin/bugs', { signal })
       ]);
       setVideos(vRes.data);
       setUsers(uRes.data);
-      setComments(cRes.data);
       setQueue(qRes.data);
       setCategories(catRes.data);
       setBugs(bugsRes.data);
-    } catch (err) {
-      console.error("Failed to fetch admin data", err);
+      setLoadError('');
+    } catch {
+      if (!signal?.aborted) setLoadError('Could not refresh this page. Retrying in 10 seconds.');
     }
-  };
+  }, [tab, viewer.isAdmin]);
 
   useEffect(() => {
-    fetchData();
-    const interval = setInterval(fetchData, 10000);
-    return () => clearInterval(interval);
-  }, []);
+    const controller = new AbortController();
+    const refresh = () => void fetchData(controller.signal);
+    refresh();
+    const interval = setInterval(refresh, 10000);
+    return () => {
+      controller.abort();
+      clearInterval(interval);
+    };
+  }, [fetchData]);
 
   const handleUpload = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -79,6 +173,7 @@ const Admin = () => {
     formData.append('video', file);
     formData.append('title', title);
     formData.append('description', description);
+    if (uploadEpisode) formData.append('episodeId', uploadEpisode);
 
     try {
       await api.post('/videos/upload', formData, {
@@ -94,28 +189,39 @@ const Admin = () => {
       setFile(null);
       setTitle('');
       setDescription('');
+      setUploadEpisode('');
       fetchData();
     } catch (err) {
+      setError(isAxiosError(err) && err.response?.data?.error || 'Upload failed. Please try again.');
       setStatus('error');
     }
   };
 
-  const updateVideo = async (id: string, data: any) => {
+  const updateVideo = async (id: string, data: Partial<AdminVideo>) => {
     await api.patch(`/admin/videos/${id}`, data);
     fetchData();
   };
 
-  const deleteComment = async (id: string) => {
-    await api.delete(`/comments/${id}`);
-    fetchData();
+  const moderate = async (item: AdminComment | AdminDanmaku, action: 'pin' | 'delete') => {
+    const kind = 'time' in item ? 'danmaku' : 'comments';
+    try {
+      if (action === 'pin') await api.patch(`/comments/${item.id}/pin`);
+      else {
+        if (!window.confirm(`Delete this ${kind === 'danmaku' ? 'danmaku' : 'comment'} by ${getUserDisplayName(item.user)}?`)) return;
+        await api.delete(`/${kind}/${item.id}`);
+      }
+      await fetchData();
+    } catch (error) {
+      reportError(error, 'Could not update this message.');
+    }
   };
 
   const retryVideo = async (id: string) => {
     try {
       await api.post(`/admin/videos/${id}/retry`);
       fetchData();
-    } catch (err: any) {
-      alert(err.response?.data?.error || "Failed to retry transcoding");
+    } catch (err) {
+      reportError(err, 'Failed to retry transcoding');
     }
   };
 
@@ -149,15 +255,23 @@ const Admin = () => {
       try {
         await api.delete(`/admin/users/${id}`);
         fetchData();
-      } catch (err: any) {
-        alert(err.response?.data?.error || "Failed to delete user");
+      } catch (err) {
+        reportError(err, 'Failed to delete user');
       }
     }
   };
 
-  const toggleAdmin = async (id: string, isAdmin: boolean) => {
-    await api.patch(`/admin/users/${id}`, { isAdmin });
-    fetchData();
+  const changeRole = async (user: AdminUser, role: keyof typeof roleLabels) => {
+    const current = roleOf(user);
+    if (user.id === viewer.id || role === current) return;
+    const target = user.email || user.username;
+    if (!window.confirm(`Change ${target} from ${roleLabels[current]} to ${roleLabels[role]}?`)) return;
+    try {
+      const { data } = await api.patch(`/admin/users/${user.id}`, { role });
+      setUsers(list => list.map(item => item.id === user.id ? { ...item, ...data } : item));
+    } catch (error) {
+      reportError(error, 'Could not change this role.');
+    }
   };
 
   // Category Management State
@@ -176,13 +290,13 @@ const Admin = () => {
     fetchData();
   };
 
-  const saveCatEdit = async (id: string, data: any) => {
+  const saveCatEdit = async (id: string, data: Partial<Category>) => {
     await api.patch(`/admin/categories/${id}`, data);
     setEditingCat(null);
     fetchData();
   };
 
-  const startEditing = (video: any) => {
+  const startEditing = (video: AdminVideo) => {
     setEditingVideo(video.id);
     setEditData({ 
       title: video.title, 
@@ -193,8 +307,12 @@ const Admin = () => {
 
   const deleteVideo = async (id: string) => {
     if (window.confirm("CRITICAL: This will permanently purge the video asset and all associated data. Proceed?")) {
-      await api.delete(`/admin/videos/${id}`);
-      fetchData();
+      try {
+        await api.delete(`/admin/videos/${id}`);
+        fetchData();
+      } catch (err) {
+        reportError(err, 'Could not delete this video.');
+      }
     }
   };
 
@@ -217,7 +335,7 @@ const Admin = () => {
     fetchData();
   };
 
-  const toggleBugStatus = async (bug: any) => {
+  const toggleBugStatus = async (bug: BugReport) => {
     const newStatus = bug.status === 'OPEN' ? 'CLOSED' : 'OPEN';
     await api.patch(`/admin/bugs/${bug.id}`, { status: newStatus });
     fetchData();
@@ -232,23 +350,17 @@ const Admin = () => {
 
   return (
     <div className="max-w-6xl mx-auto space-y-12">
-      <header className="flex flex-col md:flex-row md:items-end justify-between gap-6">
+      <header className="flex flex-col gap-6">
         <div>
-          <h1 className="text-5xl font-black uppercase tracking-tighter mb-2 italic">ADMIN CONSOLE</h1>
-          <p className="text-slate-500 uppercase text-[10px] font-black tracking-[0.3em] ml-1">Master Control & Video Ingestion</p>
+          <h1 className="text-4xl sm:text-5xl font-black uppercase tracking-tighter mb-2 italic">{viewer.isAdmin ? 'Admin Console' : 'Moderation'}</h1>
+          <p className="text-slate-500 uppercase text-[10px] font-black tracking-[0.3em] ml-1">{viewer.isAdmin ? 'Master Control & Video Ingestion' : 'Comments & Danmaku'}</p>
         </div>
-        <div className="flex gap-2 glass p-1 rounded-xl">
-          {[
-            { id: 'upload', label: 'Queue Monitor' },
-            { id: 'videos', label: 'Videos' },
-            { id: 'categories', label: 'Categories' },
-            { id: 'users', label: 'Users' },
-            { id: 'comments', label: 'Comments' },
-            { id: 'bugs', label: 'Bug List' }
-          ].map((t) => (
+        <div className="flex flex-wrap gap-2 glass p-1 rounded-xl self-start">
+          {tabs.filter(t => viewer.isAdmin || t.id === 'comments' || t.id === 'danmaku').map((t) => (
             <button
               key={t.id}
-              onClick={() => setTab(t.id as any)}
+              onClick={() => setTab(t.id)}
+              aria-pressed={tab === t.id}
               className={`px-4 py-2 rounded-lg text-[10px] font-black uppercase tracking-widest transition-all ${
                 tab === t.id ? 'bg-record text-white shadow-lg' : 'hover:bg-white/5 text-slate-400'
               }`}
@@ -258,6 +370,7 @@ const Admin = () => {
           ))}
         </div>
       </header>
+      {loadError && <p role="alert" className="text-rose-400">{loadError}</p>}
 
       {tab === 'upload' && (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-12">
@@ -266,6 +379,14 @@ const Admin = () => {
               <Upload size={14} /> Source Ingestion
             </h3>
             <form onSubmit={handleUpload} className="space-y-6">
+              <label className="block min-w-0 text-[10px] font-black uppercase tracking-widest text-slate-400">
+                Episode
+                <select className="mt-2 block w-full rounded-xl border border-white/10 bg-onyx px-4 py-3 text-sm font-normal tracking-normal text-white" disabled={status === 'uploading'} value={uploadEpisode} onChange={e => setUploadEpisode(e.target.value)}>
+                  <option value="">Standalone video or new main episode</option>
+                  {roots.map(v => <option key={v.id} value={v.id}>Add part to {v.title}</option>)}
+                </select>
+                {uploadEpisode && <span className="mt-2 block text-xs font-normal normal-case tracking-normal">This upload will be the last part. Reorder it under Videos → Episode parts.</span>}
+              </label>
               <div className="space-y-2">
                 <label className="text-[10px] font-black uppercase tracking-widest text-slate-500 ml-1">Archive Title</label>
                 <input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Studio Session #001" className="w-full bg-onyx/50 border border-white/10 rounded-xl px-4 py-3 text-sm focus:border-record transition-all outline-none" />
@@ -324,7 +445,7 @@ const Admin = () => {
                   <span className="text-record">Failed: {queue?.stats?.failed || 0}</span>
                 </div>
                 <div className="h-1.5 w-full bg-onyx rounded-full overflow-hidden">
-                  <div className={`h-full bg-record ${(queue?.stats?.active > 0) ? 'animate-pulse w-full' : 'w-0'}`} />
+                  <div className={`h-full bg-record ${(queue?.stats.active ?? 0) > 0 ? 'animate-pulse w-full' : 'w-0'}`} />
                 </div>
               </div>
             </div>
@@ -333,7 +454,9 @@ const Admin = () => {
       )}
 
       {tab === 'videos' && (
-        <div className="glass rounded-3xl overflow-hidden border border-white/5">
+        <div className="glass rounded-3xl overflow-x-auto border border-white/5">
+          {editingEpisode && <EpisodeEditor main={editingEpisode} videos={videos} onClose={() => setEditingEpisode(null)}
+            onSaved={() => { setEditingEpisode(null); void fetchData(); }} />}
           <table className="w-full text-left border-collapse">
             <thead>
               <tr className="bg-white/5 text-[10px] font-black uppercase tracking-widest text-slate-500">
@@ -367,6 +490,10 @@ const Admin = () => {
                   ) : (
                     <>
                       <div className="font-bold text-sm">{v.title}</div>
+                      <button type="button" className="mt-2 rounded-md border border-white/10 bg-white/5 px-2 py-1 text-xs font-medium text-slate-300 hover:border-rose-400 hover:text-white"
+                        onClick={() => setEditingEpisode(mains.get(v.episodeId || v.id) ?? null)}>
+                        {v.episodeId ? `Part of ${mains.get(v.episodeId)?.title}` : `Episode parts${partCounts.has(v.id) ? ' · ' + (1 + partCounts.get(v.id)!) : ''}`}
+                      </button>
                       <div className="text-[10px] text-slate-500 uppercase tracking-widest mt-1">{new Date(v.createdAt).toLocaleDateString()}</div>
                     </>
                   )}
@@ -374,6 +501,7 @@ const Admin = () => {
                 <td className="p-6">
                   <button 
                     onClick={() => updateVideo(v.id, { status: v.status === 'PUBLIC' ? 'HIDDEN' : 'PUBLIC' })}
+                    disabled={!['PUBLIC', 'HIDDEN'].includes(v.status)}
                     className={`text-[10px] font-black px-2 py-1 rounded uppercase transition-all ${v.status === 'PUBLIC' ? 'bg-green-500/20 text-green-500' : 'bg-record/20 text-record'}`}
                   >
                     {v.status}
@@ -410,7 +538,7 @@ const Admin = () => {
                   <button onClick={() => updateVideo(v.id, { isNew: !v.isNew })} className={`p-2 rounded-lg transition-all ${v.isNew ? 'bg-yellow-500 text-black shadow-[0_0_10px_rgba(234,179,8,0.5)]' : 'glass text-slate-400'}`}>
                     <Sparkles size={14} />
                   </button>
-                  <button onClick={() => deleteVideo(v.id)} className="p-2 glass rounded-lg text-slate-400 hover:bg-record hover:text-white transition-all">
+                  <button onClick={() => deleteVideo(v.id)} aria-label={`Delete ${v.title}`} disabled={partCounts.has(v.id)} title={partCounts.has(v.id) ? 'Detach all parts first' : 'Delete video'} className="p-2 glass rounded-lg text-slate-400 hover:bg-record hover:text-white transition-all disabled:opacity-30 disabled:cursor-not-allowed">
                     <Trash2 size={14} />
                   </button>
                 </td>
@@ -475,11 +603,11 @@ const Admin = () => {
       )}
 
       {tab === 'users' && (
-        <div className="glass rounded-3xl overflow-hidden border border-white/5">
+        <div className="glass rounded-3xl overflow-x-auto border border-white/5">
           <table className="w-full text-left border-collapse">
             <thead>
               <tr className="bg-white/5 text-[10px] font-black uppercase tracking-widest text-slate-500">
-                <th className="p-6">Student Identity</th>
+                <th className="p-6">Identity</th>
                 <th className="p-6">Enrolled</th>
                 <th className="p-6">Security</th>
                 <th className="p-6 text-right">Actions</th>
@@ -526,18 +654,31 @@ const Admin = () => {
                       <button onClick={() => setResetPasswordUser(u.id)} className="text-[10px] font-black uppercase tracking-widest text-slate-500 hover:text-white transition-colors">Reset Key</button>
                     )}
                   </td>
-                  <td className="p-6 text-right space-x-4">
-                    <button onClick={() => toggleAdmin(u.id, !u.isAdmin)} className={`px-4 py-1.5 rounded-full text-[10px] font-black uppercase tracking-widest transition-all ${u.isAdmin ? 'bg-record text-white' : 'glass text-slate-400 hover:text-white'}`}>
-                      {u.isAdmin ? 'Admin' : 'Student'}
-                    </button>
+                  <td className="p-6 text-right space-x-4 whitespace-nowrap">
+                    {u.id === viewer.id ? (
+                      <span className="text-sm font-bold text-slate-300">Admin (you)</span>
+                    ) : (
+                      <select
+                        aria-label={`Role for ${u.email || u.username}`}
+                        className="rounded-lg border border-white/15 bg-onyx px-3 py-2 text-xs font-bold"
+                        value={roleOf(u)}
+                        onChange={e => void changeRole(u, e.target.value as keyof typeof roleLabels)}
+                      >
+                        {Object.entries(roleLabels).map(([value, label]) => (
+                          <option key={value} value={value}>{label}</option>
+                        ))}
+                      </select>
+                    )}
                     {!u.isSchoolAccount && (
                       <button onClick={() => startEditingUser(u)} className="text-slate-500 hover:text-white transition-colors" aria-label={`Edit ${u.username}`}>
                         <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="lucide lucide-edit"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4Z"/></svg>
                       </button>
                     )}
-                    <button onClick={() => deleteUser(u.id)} className="text-slate-500 hover:text-record transition-colors">
-                      <Trash2 size={14} />
-                    </button>
+                    {u.id !== viewer.id && (
+                      <button aria-label={`Delete ${u.email || u.username}`} onClick={() => deleteUser(u.id)} className="text-slate-500 hover:text-record transition-colors">
+                        <Trash2 size={14} />
+                      </button>
+                    )}
                   </td>
                 </tr>
               ))}
@@ -674,36 +815,43 @@ const Admin = () => {
         </div>
       )}
 
-      {tab === 'comments' && (
-        <div className="glass rounded-3xl overflow-hidden border border-white/5">
-          <table className="w-full text-left border-collapse">
-            <thead>
-              <tr className="bg-white/5 text-[10px] font-black uppercase tracking-widest text-slate-500">
-                <th className="p-6">Comment Content</th>
-                <th className="p-6">Source Video</th>
-                <th className="p-6 text-right">Moderation</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-white/5">
-              {comments.map(c => (
-                <tr key={c.id} className="hover:bg-white/[0.02] transition-colors">
-                  <td className="p-6">
-                    <div className="text-sm italic text-slate-300">"{c.text}"</div>
-                    <div className="mt-1 text-[10px] font-black uppercase text-slate-500">
-                      <AuthorIdentity author={c.user} />
-                    </div>
-                  </td>
-                  <td className="p-6 text-xs text-slate-400 uppercase font-semibold">{c.video.title}</td>
-                  <td className="p-6 text-right">
-                    <button onClick={() => deleteComment(c.id)} className="p-2 glass rounded-lg text-record hover:bg-record hover:text-white transition-all">
-                      <Trash2 size={14} />
-                    </button>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+      {(tab === 'comments' || tab === 'danmaku') && (
+        <section className="glass divide-y divide-white/10 rounded-3xl border border-white/5">
+          {(tab === 'comments' ? comments : danmaku).length === 0 && !loadError && (
+            <p className="p-6 text-sm text-slate-400">No {tab} to review.</p>
+          )}
+          {(tab === 'comments' ? comments : danmaku).map(item => (
+            <article key={item.id} className="flex items-start justify-between gap-3 p-4 sm:p-6">
+              <div className="min-w-0 space-y-2 [overflow-wrap:anywhere]">
+                <p className="text-xs font-semibold text-slate-400">
+                  {item.video.title}
+                  {'time' in item && <span className="ml-2 text-sky-400">{formatDanmakuTime(item.time)} · {item.mode}</span>}
+                </p>
+                <p className="whitespace-pre-wrap text-sm text-slate-200">{item.text}</p>
+                <AuthorIdentity author={item.user} className="text-xs text-slate-400" />
+              </div>
+              <div className="flex shrink-0 flex-col gap-2 sm:flex-row">
+                {'isPinned' in item && (
+                  <button
+                    aria-label={item.isPinned ? 'Unpin comment' : 'Pin comment'}
+                    aria-pressed={item.isPinned}
+                    onClick={() => void moderate(item, 'pin')}
+                    className={`rounded-lg p-3 hover:bg-white/10 ${item.isPinned ? 'bg-record text-white' : 'glass text-slate-300'}`}
+                  >
+                    <Pin size={16} />
+                  </button>
+                )}
+                <button
+                  aria-label={'time' in item ? 'Delete danmaku' : 'Delete comment'}
+                  onClick={() => void moderate(item, 'delete')}
+                  className="glass rounded-lg p-3 text-rose-400 hover:bg-record hover:text-white"
+                >
+                  <Trash2 size={16} />
+                </button>
+              </div>
+            </article>
+          ))}
+        </section>
       )}
     </div>
   );

@@ -278,7 +278,6 @@ async function verifyGoogleIdToken(idToken, expectedNonce, config = getAuthConfi
 
 async function upsertGoogleUser(identity) {
   const email = normalizeSchoolEmail(identity.email);
-  const forceAdmin = ADMIN_EMAILS.has(email);
   try {
     return await prisma.$transaction(async (tx) => {
       const existing = await tx.user.findUnique({ where: { googleSub: identity.sub } });
@@ -292,7 +291,6 @@ async function upsertGoogleUser(identity) {
           data: {
             email,
             displayName: identity.displayName,
-            ...(forceAdmin ? { isAdmin: true } : {}),
           },
         });
       }
@@ -307,7 +305,8 @@ async function upsertGoogleUser(identity) {
           googleSub: identity.sub,
           email,
           displayName: identity.displayName,
-          isAdmin: forceAdmin,
+          // A later role change by an admin must survive subsequent logins.
+          isAdmin: ADMIN_EMAILS.has(email),
         },
       });
     });

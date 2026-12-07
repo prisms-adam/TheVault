@@ -207,6 +207,11 @@ test.each(['adam.kemp@prismsus.org', 'Benjamin.Zhao@PRISMSUS.ORG', 'Annie.ye@pri
   expect(result.headers.location).toBe('/vault/admin');
   expect(user.email).toBe(email.toLowerCase());
   expect(user.isAdmin).toBe(true);
+  if (email === 'Annie.ye@prismsus.org') {
+    await prisma.user.update({ where: { id: user.id }, data: { isAdmin: false, isModerator: true } });
+    const again = await finishLogin(await startLogin({ email, sub: user.googleSub }));
+    expect(again.user).toMatchObject({ id: user.id, isAdmin: false, isModerator: true });
+  }
 });
 
 test.each([

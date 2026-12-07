@@ -7,7 +7,7 @@ import Admin from './pages/Admin';
 import Login from './pages/Login';
 import api from './lib/api';
 import AuthorIdentity from './components/AuthorIdentity';
-import type { UserIdentity } from './lib/user';
+import { canModerate, type UserIdentity } from './lib/user';
 
 const Navbar = () => {
   const [user, setUser] = useState<UserIdentity | null>(null);
@@ -37,10 +37,10 @@ const Navbar = () => {
         
         {user ? (
           <div className="flex min-w-0 items-center gap-2 sm:gap-6">
-            {user.isAdmin && (
-              <Link to="/admin" className="glass group flex items-center gap-2 rounded-lg p-2 transition-all hover:bg-record sm:px-3">
+            {canModerate(user) && (
+              <Link to="/admin" aria-label={user.isAdmin ? 'Admin' : 'Moderation'} className="glass group flex items-center gap-2 rounded-lg p-2 transition-all hover:bg-record sm:px-3">
                 <Database size={16} className="group-hover:text-white" />
-                <span className="hidden group-hover:text-white sm:inline">Admin</span>
+                <span className="hidden group-hover:text-white sm:inline">{user.isAdmin ? 'Admin' : 'Moderation'}</span>
               </Link>
             )}
             <div className="flex min-w-0 items-center gap-2 border-l border-white/10 pl-2 sm:gap-3 sm:pl-4">

@@ -1,3 +1,4 @@
+jest.mock('../src/queues', () => ({ videoQueue: {}, connection: {} }));
 const request = require('supertest');
 const express = require('express');
 const cookieParser = require('cookie-parser');

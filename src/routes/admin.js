@@ -1,8 +1,10 @@
 const express = require('express');
 const router = express.Router();
 const prisma = require('../db');
-const { authenticate, authorizeAdmin } = require('../middleware/auth');
+const { z } = require('zod');
+const { authenticate, authorizeAdmin, authorizeModerator } = require('../middleware/auth');
 const { videoQueue } = require('../queues');
+const { saveParts, EpisodeError } = require('../episodes');
 const {
   authenticatedUserSelect,
   publicAuthorSelect,
@@ -10,7 +12,27 @@ const {
   toPublicAuthor,
 } = require('../auth/userDto');
 
-router.use(authenticate, authorizeAdmin);
+router.use(authenticate);
+
+// Only these two feeds are accessible to moderators. All later routes require admin.
+for (const [path, model] of [['/comments', prisma.comment], ['/danmaku', prisma.danmaku]]) {
+  router.get(path, authorizeModerator, async (req, res) => {
+    try {
+      const entries = await model.findMany({
+        include: {
+          user: { select: publicAuthorSelect },
+          video: { select: { title: true } },
+        },
+        orderBy: { createdAt: 'desc' },
+      });
+      res.json(entries.map((entry) => ({ ...entry, user: toPublicAuthor(entry.user) })));
+    } catch (error) {
+      res.status(500).json({ error: 'Internal server error' });
+    }
+  });
+}
+
+router.use(authorizeAdmin);
 
 // GET /api/admin/videos - List all videos with metadata
 router.get('/videos', async (req, res) => {
@@ -28,6 +50,15 @@ router.get('/videos', async (req, res) => {
 const fs = require('fs');
 const path = require('path');
 const { getUploadDir } = require('../config');
+
+router.put('/videos/:id/parts', async (req, res) => {
+  try {
+    res.json(await saveParts(req.params.id, req.body ?? {}));
+  } catch (error) {
+    if (error instanceof EpisodeError) return res.status(error.status).json({ error: error.message });
+    res.status(500).json({ error: 'Could not save episode parts.' });
+  }
+});
 
 // PATCH /api/admin/videos/:id - Update status/pinning/metadata
 router.patch('/videos/:id', async (req, res) => {
@@ -78,20 +109,25 @@ router.delete('/videos/:id', async (req, res) => {
     const video = await prisma.video.findUnique({ where: { id: req.params.id } });
     if (!video) return res.status(404).json({ error: 'Video not found' });
 
-    // 1. Delete HLS files from disk
+    // The parent foreign key prevents deleting a main video with attached parts.
+    // Commit first, so a rejected delete cannot remove media or interactions.
+    await prisma.$transaction([
+      prisma.vote.deleteMany({ where: { videoId: video.id } }),
+      prisma.reaction.deleteMany({ where: { videoId: video.id } }),
+      prisma.comment.deleteMany({ where: { videoId: video.id } }),
+      prisma.video.delete({ where: { id: video.id } }),
+    ]);
     const uploadDir = await getUploadDir();
     const videoDir = path.join(uploadDir, video.id);
     if (fs.existsSync(videoDir)) {
       fs.rmSync(videoDir, { recursive: true, force: true });
     }
 
-    // 2. Delete database record (cascades to comments/reactions)
-    await prisma.reaction.deleteMany({ where: { videoId: video.id } });
-    await prisma.comment.deleteMany({ where: { videoId: video.id } });
-    await prisma.video.delete({ where: { id: req.params.id } });
-
     res.json({ message: 'Video asset purged successfully' });
   } catch (error) {
+    if (error.code === 'P2003') {
+      return res.status(409).json({ error: 'Detach all parts before deleting the main video.' });
+    }
     console.error('Delete error:', error);
     res.status(500).json({ error: 'Internal server error' });
   }
@@ -125,29 +161,53 @@ router.get('/users', async (req, res) => {
 
 const bcrypt = require('bcryptjs');
 
-// PATCH /api/admin/users/:id - Update user (isAdmin, username)
-router.patch('/users/:id', async (req, res) => {
-  const body = req.body || {};
-  const { isAdmin, username } = body;
+const userPatch = z.union([
+  z.strictObject({ role: z.enum(['admin', 'moderator', 'user']) }),
+  z.strictObject({ isAdmin: z.boolean() }), // Previous admin console
+  z.strictObject({ username: z.string().trim().min(3) }),
+]);
+
+// Recheck the acting admin in the same SQLite transaction as the write.
+// With self-demotion/deletion forbidden this always leaves an admin, even
+// when two admins try to remove each other at the same time.
+async function updateAccount(req, res, operation) {
   try {
-    const forbiddenIdentityFields = ['email', 'googleSub', 'displayName', 'password'];
-    if (forbiddenIdentityFields.some((field) => Object.hasOwn(body, field))) {
-      return res.status(400).json({ error: 'Google identity fields cannot be edited' });
-    }
-    const existing = await prisma.user.findUnique({ where: { id: req.params.id } });
-    if (!existing) return res.status(404).json({ error: 'User not found' });
-    if (existing.googleSub && Object.hasOwn(body, 'username')) {
-      return res.status(400).json({ error: 'Google account identity cannot be edited' });
-    }
-    const user = await prisma.user.update({
-      where: { id: req.params.id },
-      data: { isAdmin, username },
-      select: authenticatedUserSelect,
+    const result = await prisma.$transaction(async (tx) => {
+      const actor = await tx.user.findUnique({ where: { id: req.user.id }, select: { isAdmin: true } });
+      if (!actor?.isAdmin) return { status: 403, error: 'Admin access required' };
+      const target = await tx.user.findUnique({
+        where: { id: req.params.id }, select: { id: true, googleSub: true },
+      });
+      if (!target) return { status: 404, error: 'User not found' };
+      return operation(tx, target);
     });
-    res.json(toAuthenticatedUser(user));
+    if (result.error) return res.status(result.status).json({ error: result.error });
+    res.json(result);
   } catch (error) {
+    if (error.code === 'P2002') return res.status(409).json({ error: 'Username already taken' });
     res.status(500).json({ error: 'Internal server error' });
   }
+}
+
+router.patch('/users/:id', async (req, res) => {
+  const patch = userPatch.safeParse(req.body);
+  if (!patch.success) return res.status(400).json({ error: 'Specify a single valid role or username' });
+  const { role, isAdmin, username } = patch.data;
+  if (username === undefined && req.params.id === req.user.id) {
+    return res.status(400).json({ error: 'Cannot change your own role' });
+  }
+  return updateAccount(req, res, async (tx, target) => {
+    if (target.googleSub && username !== undefined) {
+      return { status: 400, error: 'Google account identity cannot be edited' };
+    }
+    const data = username !== undefined
+      ? { username }
+      : { isAdmin: isAdmin ?? (role === 'admin'), isModerator: role === 'moderator' };
+    const user = await tx.user.update({
+      where: { id: target.id }, data, select: authenticatedUserSelect,
+    });
+    return toAuthenticatedUser(user);
+  });
 });
 
 // PATCH /api/admin/users/:id/password - Reset password
@@ -175,43 +235,22 @@ router.patch('/users/:id/password', async (req, res) => {
 
 // DELETE /api/admin/users/:id - Permanent deletion
 router.delete('/users/:id', async (req, res) => {
-  try {
-    const user = await prisma.user.findUnique({ where: { id: req.params.id } });
-    if (!user) return res.status(404).json({ error: 'User not found' });
-    
-    // Prevent self-deletion
-    if (user.id === req.user.id) {
-      return res.status(400).json({ error: 'Cannot delete your own account' });
+  if (req.params.id === req.user.id) {
+    return res.status(400).json({ error: 'Cannot delete your own account' });
+  }
+  return updateAccount(req, res, async (tx, target) => {
+    const where = { userId: target.id };
+    await tx.reaction.deleteMany({ where });
+    await tx.comment.deleteMany({ where });
+    const affected = await tx.vote.findMany({ where, select: { videoId: true } });
+    await tx.vote.deleteMany({ where });
+    for (const { videoId } of affected) {
+      const totals = await tx.vote.aggregate({ where: { videoId }, _sum: { value: true } });
+      await tx.video.update({ where: { id: videoId }, data: { likes: Math.max(0, totals._sum.value ?? 0) } });
     }
-
-    // Delete associated data
-    await prisma.reaction.deleteMany({ where: { userId: user.id } });
-    await prisma.comment.deleteMany({ where: { userId: user.id } });
-    await prisma.user.delete({ where: { id: req.params.id } });
-
-    res.json({ message: 'User purged successfully' });
-  } catch (error) {
-    res.status(500).json({ error: 'Internal server error' });
-  }
-});
-
-// GET /api/admin/comments - List all comments for scrubbing
-router.get('/comments', async (req, res) => {
-  try {
-    const comments = await prisma.comment.findMany({
-      include: {
-        user: { select: publicAuthorSelect },
-        video: { select: { title: true } }
-      },
-      orderBy: { createdAt: 'desc' }
-    });
-    res.json(comments.map((comment) => ({
-      ...comment,
-      user: toPublicAuthor(comment.user),
-    })));
-  } catch (error) {
-    res.status(500).json({ error: 'Internal server error' });
-  }
+    await tx.user.delete({ where: { id: target.id } });
+    return { message: 'User purged successfully' };
+  });
 });
 
 // Categories Management

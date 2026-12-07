@@ -13,6 +13,7 @@ const danmakuRoutes = require('./routes/danmaku');
 const prisma = require('./db');
 
 const { getUploadDir } = require('./config');
+const { publicVideoWhere } = require('./episodes');
 
 const app = express();
 const PORT = process.env.PORT || 3000;
@@ -46,27 +47,21 @@ app.get('/vault/api/categories', async (req, res) => {
   res.json(categories);
 });
 
-// Dynamic static files for uploads - Moved AFTER API routes
+// A direct playlist, segment or thumbnail URL follows the same visibility as the part.
 app.use(async (req, res, next) => {
   if (!req.path.startsWith('/vault/')) return next();
-  
   const uploadDir = await getUploadDir();
-  
-  // Look for /vault/uploads/ or /vault/[custom_dir]/
-  if (req.path.startsWith('/vault/uploads/')) {
-    const filePath = req.path.substring(15);
-    return res.sendFile(path.resolve(uploadDir, filePath), (err) => {
-      if (err) next();
-    });
+  const prefix = ['/vault/uploads/', `/vault/${uploadDir}/`].find(value => req.path.startsWith(value));
+  if (!prefix) return next();
+  const [id, ...segments] = req.path.slice(prefix.length).split('/');
+  if (!/^[\w-]+$/.test(id) || !segments.length || !segments.every(s => /^[\w-]+(?:\.[\w-]+)*$/.test(s))) {
+    return res.sendStatus(404);
   }
-
-  if (uploadDir !== 'uploads' && req.path.startsWith(`/vault/${uploadDir}/`)) {
-    const filePath = req.path.substring(uploadDir.length + 8);
-    return res.sendFile(path.resolve(uploadDir, filePath), (err) => {
-      if (err) next();
-    });
-  }
-  next();
+  const video = await prisma.video.findFirst({ where: { id, ...publicVideoWhere }, select: { id: true } });
+  if (!video) return res.sendStatus(404);
+  res.sendFile(segments.join('/'), { root: path.resolve(uploadDir, id) }, (error) => {
+    if (error && !res.headersSent) res.sendStatus(error.status === 416 ? 416 : 404);
+  });
 });
 
 // Serve Frontend in Production

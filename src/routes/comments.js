@@ -1,16 +1,27 @@
 const express = require('express');
 const router = express.Router();
 const prisma = require('../db');
-const { authenticate, authorizeAdmin } = require('../middleware/auth');
+const { authenticate, canModerate, authorizeModerator } = require('../middleware/auth');
+const { publicVideoWhere } = require('../episodes');
 const { publicAuthorSelect, toPublicAuthor } = require('../auth/userDto');
+const { containsProfanity, isBlank, profanityError } = require('../moderation/profanity');
 
 // POST /api/comments/:videoId
 router.post('/:videoId', authenticate, async (req, res) => {
-  const { text } = req.body;
+  const text = typeof req.body?.text === 'string' ? req.body.text.trim() : '';
+  if (isBlank(text) || Array.from(text).length > 2000) {
+    return res.status(400).json({ error: 'Comments must contain 1 to 2000 characters.' });
+  }
+  if (containsProfanity(text)) return res.status(400).json(profanityError);
   const { videoId } = req.params;
   const userId = req.user.id;
 
   try {
+    const video = await prisma.video.findFirst({
+      where: { id: videoId, ...publicVideoWhere },
+      select: { id: true },
+    });
+    if (!video) return res.status(404).json({ error: 'Video not found' });
     const comment = await prisma.comment.create({
       data: { text, userId, videoId },
       include: { user: { select: publicAuthorSelect } }
@@ -22,13 +33,13 @@ router.post('/:videoId', authenticate, async (req, res) => {
   }
 });
 
-// DELETE /api/comments/:id (Admin or Owner)
+// DELETE /api/comments/:id (moderation staff or owner)
 router.delete('/:id', authenticate, async (req, res) => {
   try {
     const comment = await prisma.comment.findUnique({ where: { id: req.params.id } });
     if (!comment) return res.status(404).json({ error: 'Comment not found' });
 
-    if (comment.userId !== req.user.id && !req.user.isAdmin) {
+    if (comment.userId !== req.user.id && !canModerate(req.user)) {
       return res.status(403).json({ error: 'Forbidden' });
     }
 
@@ -39,8 +50,8 @@ router.delete('/:id', authenticate, async (req, res) => {
   }
 });
 
-// PATCH /api/comments/:id/pin (Admin only)
-router.patch('/:id/pin', authenticate, authorizeAdmin, async (req, res) => {
+// PATCH /api/comments/:id/pin
+router.patch('/:id/pin', authenticate, authorizeModerator, async (req, res) => {
   try {
     const comment = await prisma.comment.findUnique({ where: { id: req.params.id } });
     if (!comment) return res.status(404).json({ error: 'Comment not found' });

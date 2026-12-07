@@ -9,7 +9,7 @@ const identitySelect = {
   googleSub: true,
 };
 
-const authenticatedUserSelect = { ...identitySelect };
+const authenticatedUserSelect = { ...identitySelect, isModerator: true };
 const publicAuthorSelect = { ...identitySelect };
 
 function hasVerifiedSchoolIdentity(user) {
@@ -25,6 +25,7 @@ function toAuthenticatedUser(user) {
     id: user.id,
     username: user.username,
     isAdmin: user.isAdmin,
+    isModerator: user.isModerator,
     displayName: user.displayName || null,
     email: isSchoolAccount ? user.email.toLowerCase() : null,
     isSchoolAccount,

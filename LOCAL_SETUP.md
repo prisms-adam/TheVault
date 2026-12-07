@@ -78,6 +78,21 @@ BCBFDA1DDA027BEAEA4D616F8992F9B6353613C1B1F4D0E4A6776940BB036347
 
 本机数据库已通过增量 SQL 增加三个可空身份字段及唯一索引，备份为 `.local/pre-google-sso-20261013.db`；没有重置数据库。升级前后的 1 个账号、6 段视频、3 个分类和 9 条弹幕均保留。测试使用独立 `.local/google-sso-test-20261013.db`，6 个套件、64 项测试通过，日志见 `.local/logs/google-sso-all-tests.log`。前端构建及 SSO 相关文件的定向 lint 通过，浏览器 36 项检查通过（`.local/sso-browser-report.json`）。学校身份及已配置登录界面的浏览器检查使用响应模拟，真实 Google 登录仍需取得客户端凭据后验收。
 
+<a id="episode-upgrade"></a>
+## 2026-12-06 角色与多 P 升级
+
+本机已完成这次升级，原数据库备份在 `.local/pre-episode-moderation-20261206.db`。旧视频默认保持独立，现有管理员不变。正常使用无需重新运行迁移。
+
+其他已有弹幕和 Google 身份字段的旧实例，先停止服务，备份 SQLite 和媒体目录。仅当 `User.isModerator`、`Video.episodeId`、`Video.partOrder` 三列全部缺失时，才在项目根目录执行一次以下命令。全新数据库按下方首次安装流程初始化。
+
+```powershell
+npx prisma db execute --file prisma/migrations/20261206000000_moderators_and_episode_parts/migration.sql --schema prisma/schema.prisma
+npx prisma generate
+npm --prefix frontend run build
+```
+
+启动服务后，**Admin → Users** 可为其他账号选择 User、Moderator 或 Admin，确认框会标明账号与角色变化。Moderator 只看到 Comments 和 Danmaku 两页。中英文[过滤词表](src/moderation/blocked-words.json)在服务器读取，修改后重启 API 即可。
+
 ## 每周 NEWS 使用流程
 
 1. 使用指定的学校管理员账号登录并进入 Admin Console；未配置 OAuth 的本机实例可继续使用现有 `vault_demo` 测试管理员。
@@ -85,6 +100,9 @@ BCBFDA1DDA027BEAEA4D616F8992F9B6353613C1B1F4D0E4A6776940BB036347
 3. 在 **Queue Monitor** 页的 **Source Ingestion** 填标题、描述并上传 `.mp4`、`.mov` 或 `.mkv`。代码设定单个文件最大 5 GB。
 4. 等待后台完成转码；视频状态从 `PROCESSING` 变为 `PUBLIC`。
 5. 在 **Videos** 给视频添加含 `news` 的标签，需要时开启 **New** 标记；首页就会显示在 Action News 分类中。
+6. 主视频保留 anchors、天气、片头和片尾。每个独立长片段另行上传，选择 **Episode → Add part to 本期主视频**。如果片段已经上传，在主视频的 **Videos → Episode parts** 里选择已有视频，用上下按钮调整顺序并保存。
+7. 首页只显示主视频。**P1** 固定为主视频，其他公开片段依次排列。分 P 可单独分享，评论、弹幕与投票按视频独立保存。勾选 **Auto-play next** 时会顺序播放，有未发送内容时暂停自动切换。使用播放器右上角 **Fullscreen** 或聚焦后按 **F** 可以带弹幕全屏。
+8. 隐藏主视频会隐藏整期，隐藏单个片段仅影响该片段。解除关联会将片段恢复为独立视频，状态为 PUBLIC 的片段会单独显示在首页。主视频还有关联片段时不能删除。
 
 当前程序完成转码后会自动公开并删除其临时上传原文件，只保留 HLS 成品和缩略图。学校的视频母版应继续保存在你们原有的存档位置。已有节目和分类需要学校原站的数据备份才能迁移，这次克隆没有获取这些内容。
 

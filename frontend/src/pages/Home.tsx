@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import api from '../lib/api';
-import { ChevronDown, Clock, ThumbsUp, Eye, Type } from 'lucide-react';
+import { ChevronDown, Clock, ThumbsUp, Eye, Type, ListVideo } from 'lucide-react';
 
 interface Video {
   id: string;
@@ -15,7 +15,7 @@ interface Video {
   views: number;
   likes: number;
   duration: number;
-  _count: { reactions: number; comments: number };
+  _count: { reactions: number; comments: number; parts: number };
 }
 
 interface Category {
@@ -65,7 +65,7 @@ const Home = () => {
     <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-8">
       {vids.map(video => {
         const metadata = JSON.parse(video.technicalMetadata || '{}');
-        const height = metadata.streams?.find((s: any) => s.height)?.height || '?';
+        const height = metadata.streams?.find((s: { height?: number }) => s.height)?.height || '?';
         const thumbnail = video.thumbnailPath 
           ? `/vault${video.thumbnailPath}` 
           : 'https://images.unsplash.com/photo-1574267432553-4b4628081c31?q=80&w=1000&auto=format&fit=crop';
@@ -92,6 +92,11 @@ const Home = () => {
             )}
             
             <div className="absolute top-3 right-3 flex gap-2">
+              {video._count.parts > 0 && (
+                <span className="flex items-center gap-1 rounded bg-black/80 px-2 py-0.5 text-[10px] font-bold">
+                  <ListVideo size={13} /> {video._count.parts + 1} parts
+                </span>
+              )}
               <span className="text-[10px] font-black bg-record px-2 py-0.5 rounded tracking-tighter uppercase">HLS</span>
               <span className="text-[10px] font-black bg-slate-800 px-2 py-0.5 rounded tracking-tighter uppercase">{height}P</span>
             </div>

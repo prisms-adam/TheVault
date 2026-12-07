@@ -16,7 +16,9 @@ School Google login: [Google SSO setup](GOOGLE_SSO_SETUP.zh-CN.md). Configure a 
 - **Adaptive Bitrate:** Automatic fallback from 1080p to 720p to ensure smooth streaming.
 - **Categorized Archive:** Grouped video sections managed via dynamic tags.
 - **Engagement Console:** Emoji reactions, comment feed, and like/dislike system.
-- **Danmaku / 弹幕:** Playback-synchronized scrolling, top, and bottom comments with colors, font sizes, opacity, and a visibility toggle. Logged-in viewers can send comments; authors and admins can delete them from the timestamped message list. Other viewers receive updates every ten seconds.
+- **Danmaku / 弹幕** supports scrolling, top and bottom messages. The player’s Fullscreen button keeps overlays visible. Focus the player and press F to toggle fullscreen.
+- **Multi-part episodes** group a main video and independently playable segments under one archive card. Select an episode during upload or open **Videos → Episode parts** to group and reorder existing videos. Each part retains its URL, comments, danmaku and votes.
+- **Moderation** checks new comments and danmaku against a [bilingual word list](src/moderation/blocked-words.json). Authors can delete their own messages. Moderators and admins can delete any message and pin comments.
 
 ### The Engine (Backend)
 - **HLS Pipeline:** Background video transcoding using FFmpeg and BullMQ.
@@ -30,7 +32,9 @@ School Google login: [Google SSO setup](GOOGLE_SSO_SETUP.zh-CN.md). Configure a 
 - **Category Management:** Define homepage sections based on tag queries.
 - **Tagging:** Manage video tags for categorization.
 - **Comment Scrubbing:** Full moderation list with Delete and Pin capabilities.
-- **User Management:** Manage users and toggle Admin permissions. Local accounts support username/password changes; Google identity is managed by Google.
+- **User management** lets admins confirm role changes for other accounts. Moderators have access only to Comments and Danmaku. Google identity remains managed by Google.
+
+Existing installations with the Google identity fields need the [moderator and episode migration](LOCAL_SETUP.md#episode-upgrade) before starting the updated API.
 
 ---
 

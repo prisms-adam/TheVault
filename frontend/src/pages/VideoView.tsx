@@ -1,5 +1,6 @@
-import { useEffect, useState } from 'react';
-import { useParams } from 'react-router-dom';
+import { useEffect, useRef, useState } from 'react';
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
+import { isAxiosError } from 'axios';
 import api from '../lib/api';
 import VideoPlayer from '../components/VideoPlayer';
 import EmojiPicker, { Theme } from 'emoji-picker-react';
@@ -7,7 +8,8 @@ import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { MessageSquare, Pin, Trash2, Send, Smile, Plus, ThumbsUp, ThumbsDown, Eye, Hash } from 'lucide-react';
 import AuthorIdentity from '../components/AuthorIdentity';
-import type { ContentAuthor, UserIdentity } from '../lib/user';
+import { canModerate, type ContentAuthor, type UserIdentity } from '../lib/user';
+import EpisodeParts, { type Episode } from '../components/EpisodeParts';
 
 interface VideoComment {
   id: string;
@@ -15,6 +17,7 @@ interface VideoComment {
   createdAt: string;
   isPinned: boolean;
   user: ContentAuthor;
+  userId: string;
 }
 
 interface Video {
@@ -26,6 +29,7 @@ interface Video {
   tags: string;
   views: number;
   likes: number;
+  episode: Episode | null;
   comments: VideoComment[];
   reactions: { id: string, emoji: string, userId: string }[];
   votes: { userId: string, value: number }[];
@@ -33,76 +37,128 @@ interface Video {
 
 const VideoView = () => {
   const { id } = useParams();
+  const [autoNext, setAutoNext] = useState(true);
+  const navigate = useNavigate();
+  const location = useLocation();
+  const commentDraft = useRef<HTMLInputElement>(null);
+  const danmakuDraft = useRef<HTMLInputElement>(null);
   const [video, setVideo] = useState<Video | null>(null);
-  const [commentText, setCommentText] = useState('');
+  const [unavailable, setUnavailable] = useState<string>();
   const [user, setUser] = useState<UserIdentity | null>(null);
-  const [showPicker, setShowPicker] = useState(false);
-
-  const fetchVideo = async () => {
-    const res = await api.get(`/videos/${id}`);
-    setVideo(res.data);
-  };
 
   useEffect(() => {
-    fetchVideo();
-    api.get('/auth/me').then((res: { data: { user: UserIdentity } }) => setUser(res.data.user)).catch(() => {});
+    const controller = new AbortController();
+    const { signal } = controller;
+    api.get<Video>(`/videos/${id}`, { signal }).then(({ data }) => {
+      setVideo(data);
+      setUnavailable(undefined);
+      window.scrollTo(0, 0);
+    }).catch(() => { if (!signal.aborted) setUnavailable(id); });
+    api.get('/auth/me', { signal }).then(res => setUser(res.data.user))
+      .catch(() => { if (!signal.aborted) setUser(null); });
+    return () => controller.abort();
   }, [id]);
 
+  if (unavailable === id) return <p role="alert">This video is unavailable. <Link className="underline" to="/">Back to archive</Link></p>;
+  if (!video) return <div role="status" className="flex h-[50vh] items-center justify-center text-slate-400">Loading video…</div>;
+  const parts = video.episode?.parts ?? [];
+  const nextPart = parts[parts.findIndex(part => part.id === video.id) + 1];
+
+  return (
+    <div className="mx-auto max-w-5xl" aria-busy={video.id !== id} inert={video.id !== id}>
+      <VideoPlayer
+        src={`/vault${video.hlsPath}`}
+        poster={`/vault${video.thumbnailPath}`}
+        videoId={video.id}
+        user={user}
+        draftRef={danmakuDraft}
+        autoPlay={location.state?.playPart === true}
+        onEnded={() => {
+          if (commentDraft.current?.value.trim() || danmakuDraft.current?.value.trim()) return;
+          if (autoNext && nextPart && id === video.id) navigate(`/video/${nextPart.id}`, { state: { playPart: true } });
+        }}
+      />
+      {video.episode && <EpisodeParts episode={video.episode} currentId={video.id} autoNext={autoNext} onAutoNext={setAutoNext} />}
+      <Engagement key={video.id} initial={video} user={user} draftRef={commentDraft} />
+    </div>
+  );
+};
+
+function Engagement({ initial, user, draftRef }: {
+  initial: Video; user: UserIdentity | null; draftRef: React.RefObject<HTMLInputElement | null>;
+}) {
+  const [video, setVideo] = useState(initial);
+  const { id } = video;
+  const [commentText, setCommentText] = useState('');
+  const [commentError, setCommentError] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+  const [showPicker, setShowPicker] = useState(false);
+
   const addReaction = async (emoji: string) => {
-    await api.post(`/reactions/${id}`, { emoji });
+    if (!user) return;
+    const res = await api.post(`/reactions/${id}`, { emoji });
     setShowPicker(false);
-    fetchVideo();
+    setVideo(current => ({ ...current, reactions: res.status === 201
+      ? [...current.reactions, res.data]
+      : current.reactions.filter(r => r.userId !== user.id || r.emoji !== emoji) }));
   };
 
   const addVote = async (value: number) => {
     if (!user) return alert('Please login to vote');
-    await api.post(`/votes/${id}`, { value });
-    fetchVideo();
+    const { data } = await api.post(`/votes/${id}`, { value });
+    setVideo(current => {
+      const votes = current.votes.filter(v => v.userId !== user.id);
+      if (myVote !== value) votes.push({ value, userId: user.id });
+      return { ...current, likes: data.likes, votes };
+    });
   };
 
   const addComment = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!commentText.trim()) return;
-    await api.post(`/comments/${id}`, { text: commentText });
-    setCommentText('');
-    fetchVideo();
+    if (!commentText.trim() || submitting) return;
+    setSubmitting(true);
+    setCommentError('');
+    try {
+      const { data } = await api.post<VideoComment>(`/comments/${id}`, { text: commentText });
+      setVideo(current => current && ({ ...current, comments: [data, ...current.comments] }));
+      setCommentText('');
+    } catch (error) {
+      setCommentError(isAxiosError(error) && error.response?.data?.error || 'Could not send your comment.');
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   const deleteComment = async (commentId: string) => {
-    await api.delete(`/comments/${commentId}`);
-    fetchVideo();
+    try {
+      await api.delete(`/comments/${commentId}`);
+      setVideo(current => current && ({ ...current, comments: current.comments.filter(c => c.id !== commentId) }));
+    } catch { setCommentError('Could not delete this comment. Refresh and try again.'); }
   };
 
   const pinComment = async (commentId: string) => {
-    await api.patch(`/comments/${commentId}/pin`);
-    fetchVideo();
+    try {
+      const { data } = await api.patch(`/comments/${commentId}/pin`);
+      setVideo(current => current && ({ ...current, comments: current.comments.map(c =>
+        c.id === commentId ? { ...c, isPinned: data.isPinned } : c) }));
+    } catch { setCommentError('Could not pin this comment. Refresh and try again.'); }
   };
 
-  if (!video) return <div className="animate-pulse flex items-center justify-center h-[50vh] text-record font-black tracking-widest uppercase">Initializing...</div>;
-
-  const reactionGroups = video.reactions.reduce((acc: any, r: any) => {
+  const reactionGroups = video.reactions.reduce<Record<string, { count: number; me: boolean }>>((acc, r) => {
     if (!acc[r.emoji]) acc[r.emoji] = { count: 0, me: false };
     acc[r.emoji].count += 1;
     if (user && r.userId === user.id) acc[r.emoji].me = true;
     return acc;
-  }, {});
+  }, Object.create(null));
 
   const myVote = video.votes?.find(v => v.userId === user?.id)?.value;
 
-  // Sort comments: newest first
-  const sortedComments = [...video.comments].sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+  const sortedComments = [...video.comments].sort((a, b) =>
+    Number(b.isPinned) - Number(a.isPinned) || Date.parse(b.createdAt) - Date.parse(a.createdAt));
 
   return (
     <div className="flex flex-col gap-8 max-w-5xl mx-auto">
       <div className="w-full">
-        <VideoPlayer 
-          key={video.id}
-          src={`/vault${video.hlsPath}`} 
-          poster={`/vault${video.thumbnailPath}`} 
-          videoId={video.id}
-          user={user}
-        />
-        
         {/* Engagement Bar */}
         <div className="mt-4 flex flex-wrap items-center justify-between gap-4">
           <div className="flex flex-wrap items-center gap-2">
@@ -129,7 +185,7 @@ const VideoView = () => {
               )}
             </div>
 
-            {Object.entries(reactionGroups).map(([emoji, data]: [string, any]) => (
+            {Object.entries(reactionGroups).map(([emoji, data]) => (
               <button
                 key={emoji}
                 onClick={() => user ? addReaction(emoji) : alert('Please login to react')}
@@ -204,15 +260,11 @@ const VideoView = () => {
                   {c.isPinned && <Pin size={10} className="text-record" aria-label="Pinned comment" />}
                 </div>
                 <div className="flex gap-2">
-                  {user?.isAdmin && (
-                    <>
-                      <button onClick={() => pinComment(c.id)} className="text-slate-600 hover:text-record"><Pin size={12} /></button>
-                      <button onClick={() => deleteComment(c.id)} className="text-slate-600 hover:text-record"><Trash2 size={12} /></button>
-                    </>
-                  )}
+                  {canModerate(user) && <button aria-label={c.isPinned ? 'Unpin comment' : 'Pin comment'} onClick={() => pinComment(c.id)} className="p-1 text-slate-400 hover:text-record"><Pin size={15} /></button>}
+                  {(canModerate(user) || user?.id === c.userId) && <button aria-label="Delete comment" onClick={() => deleteComment(c.id)} className="p-1 text-slate-400 hover:text-record"><Trash2 size={15} /></button>}
                 </div>
               </div>
-              <p className="text-sm text-slate-200">{c.text}</p>
+              <p className="text-sm text-slate-200 [overflow-wrap:anywhere]">{c.text}</p>
             </div>
           ))}
         </div>
@@ -220,15 +272,17 @@ const VideoView = () => {
         <form onSubmit={addComment} className="relative">
           <input 
             value={commentText}
-            onChange={(e) => setCommentText(e.target.value)}
-            disabled={!user}
+            ref={draftRef}
+            onChange={(e) => { setCommentText(e.target.value); setCommentError(''); }}
+            disabled={!user || submitting}
             placeholder={user ? "Submit comment..." : "Login to comment..."}
             className="w-full bg-onyx/50 border border-white/10 rounded-xl px-4 py-4 text-sm outline-none focus:border-record transition-all pr-12 disabled:opacity-50"
           />
-          <button type="submit" disabled={!user} className="absolute right-3 top-1/2 -translate-y-1/2 text-record hover:text-white transition-colors disabled:opacity-50">
+          <button type="submit" aria-label="Send comment" disabled={!user || submitting} className="absolute right-3 top-1/2 -translate-y-1/2 text-record hover:text-white transition-colors disabled:opacity-50">
             <Send size={18} />
           </button>
         </form>
+        {commentError && <p className="mt-2 text-sm text-rose-300" role="alert">{commentError}</p>}
       </div>
     </div>
   );

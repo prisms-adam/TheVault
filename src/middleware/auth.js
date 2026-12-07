@@ -47,4 +47,13 @@ const authorizeAdmin = (req, res, next) => {
   next();
 };
 
-module.exports = { authenticate, authorizeAdmin };
+const canModerate = (user) => Boolean(user?.isAdmin || user?.isModerator);
+
+const authorizeModerator = (req, res, next) => {
+  if (!canModerate(req.user)) {
+    return res.status(403).json({ error: 'Forbidden: Moderator access required' });
+  }
+  next();
+};
+
+module.exports = { authenticate, authorizeAdmin, canModerate, authorizeModerator };

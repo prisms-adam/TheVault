@@ -4,7 +4,7 @@ import { ChevronDown, ChevronUp, Eye, EyeOff, Send, Trash2 } from 'lucide-react'
 import { Link } from 'react-router-dom';
 import api from '../lib/api';
 import AuthorIdentity from './AuthorIdentity';
-import { getUserDisplayName } from '../lib/user';
+import { canModerate, getUserDisplayName } from '../lib/user';
 import {
   formatDanmakuTime,
   mergeDanmaku,
@@ -30,6 +30,7 @@ interface DanmakuProps {
   videoId: string;
   user: DanmakuUser | null;
   videoRef: RefObject<HTMLVideoElement | null>;
+  draftRef: RefObject<HTMLInputElement | null>;
   overlayWidth: number;
   overlayHeight: number;
   overlayHost: HTMLDivElement | null;
@@ -165,7 +166,7 @@ function DanmakuOverlay({
   );
 }
 
-export default function Danmaku({ videoId, user, videoRef, overlayWidth, overlayHeight, overlayHost }: DanmakuProps) {
+export default function Danmaku({ videoId, user, videoRef, draftRef, overlayWidth, overlayHeight, overlayHost }: DanmakuProps) {
   const [items, setItems] = useState<DanmakuItem[]>([]);
   const [currentTime, setCurrentTime] = useState(0);
   const [preferences, setPreferences] = useState(readDanmakuPreferences);
@@ -338,6 +339,7 @@ export default function Danmaku({ videoId, user, videoRef, overlayWidth, overlay
               placeholder={user ? 'Send a timed comment...' : 'Login to send danmaku...'}
               className="w-full rounded-lg border border-white/10 bg-onyx/70 px-3 py-2.5 pr-12 text-sm outline-none transition-colors focus:border-record disabled:opacity-50"
               aria-label="Danmaku message"
+              ref={draftRef}
             />
             <span className="absolute right-3 top-1/2 -translate-y-1/2 text-[10px] text-slate-500">{textLength}/80</span>
           </div>
@@ -395,7 +397,7 @@ export default function Danmaku({ videoId, user, videoRef, overlayWidth, overlay
                     ? 'order-4 ml-12 basis-full justify-start text-left text-slate-500 sm:order-none sm:ml-0 sm:basis-auto sm:max-w-[40%] sm:justify-end sm:text-right'
                     : 'max-w-32 shrink-0 text-slate-500'}
                 />
-                {(user?.isAdmin || user?.id === item.userId) && (
+                {(canModerate(user) || user?.id === item.userId) && (
                   <button
                     type="button"
                     onClick={() => void deleteDanmaku(item)}

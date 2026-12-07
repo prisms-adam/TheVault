@@ -2,7 +2,8 @@ const express = require('express');
 const router = express.Router();
 const multer = require('multer');
 const path = require('path');
-const { v4: uuidv4 } = require('uuid');
+const { unlink } = require('node:fs/promises');
+const { publicVideoWhere, partSelect, visibleParts, EpisodeError, createUpload } = require('../episodes');
 const prisma = require('../db');
 const { authenticate, authorizeAdmin } = require('../middleware/auth');
 const { videoQueue } = require('../queues');
@@ -55,17 +56,15 @@ router.post('/upload', authenticate, authorizeAdmin, (req, res, next) => {
     return res.status(400).json({ error: 'No video file uploaded' });
   }
 
+  let video;
   try {
-    const { title, description } = req.body;
-    
-    const video = await prisma.video.create({
-      data: {
-        title: title || req.file.originalname,
-        description,
-        status: 'PROCESSING',
-        originalPath: req.file.path,
-      },
-    });
+    const { title, description, episodeId } = req.body;
+    video = await createUpload({
+      title: title || req.file.originalname,
+      description,
+      status: 'PROCESSING',
+      originalPath: req.file.path,
+    }, episodeId);
 
     // Add to processing queue
     await videoQueue.add('process-video', {
@@ -79,6 +78,8 @@ router.post('/upload', authenticate, authorizeAdmin, (req, res, next) => {
       video 
     });
   } catch (error) {
+    if (!video) await unlink(req.file.path).catch(() => {});
+    if (error instanceof EpisodeError) return res.status(error.status).json({ error: error.message });
     console.error('Upload error:', error);
     res.status(500).json({ error: 'Internal server error' });
   }
@@ -88,11 +89,11 @@ router.post('/upload', authenticate, authorizeAdmin, (req, res, next) => {
 router.get('/', async (req, res) => {
   try {
     const videos = await prisma.video.findMany({
-      where: { status: 'PUBLIC' },
+      where: { status: 'PUBLIC', episodeId: null },
       orderBy: { createdAt: 'desc' },
       include: {
         _count: {
-          select: { reactions: true, comments: true }
+          select: { reactions: true, comments: true, parts: { where: { status: 'PUBLIC' } } }
         }
       }
     });
@@ -106,28 +107,33 @@ router.get('/', async (req, res) => {
 router.get('/:id', async (req, res) => {
   try {
     const video = await prisma.video.update({
-      where: { id: req.params.id },
+      where: { id: req.params.id, ...publicVideoWhere },
       data: { views: { increment: 1 } },
       include: {
+        episode: { select: { ...partSelect, parts: visibleParts } },
+        parts: visibleParts,
         comments: {
           include: { user: { select: publicAuthorSelect } },
-          orderBy: { createdAt: 'desc' }
+          orderBy: [{ isPinned: 'desc' }, { createdAt: 'desc' }]
         },
         reactions: true,
         votes: true
       }
     });
     
-    if (!video || (video.status !== 'PUBLIC' && (!req.user || !req.user.isAdmin))) {
-      return res.status(404).json({ error: 'Video not found' });
-    }
-    
+    const main = video.episode || video;
+    const { id, title, duration, thumbnailPath } = main;
+    video.episode = main.parts.length
+      ? { id, title, parts: [{ id, title, duration, thumbnailPath }, ...main.parts] }
+      : null;
+    delete video.parts;
     video.comments = video.comments.map((comment) => ({
       ...comment,
       user: toPublicAuthor(comment.user),
     }));
     res.json(video);
   } catch (error) {
+    if (error.code === 'P2025') return res.status(404).json({ error: 'Video not found' });
     res.status(500).json({ error: 'Internal server error' });
   }
 });
