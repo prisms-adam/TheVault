@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent, type RefObject } from 'react';
+import { episodeLoginUrl } from '../lib/episodeLogin';
 import { createPortal } from 'react-dom';
 import { ChevronDown, ChevronUp, Eye, EyeOff, Send, Trash2 } from 'lucide-react';
 import { Link } from 'react-router-dom';
@@ -33,11 +34,22 @@ interface DanmakuProps {
   overlayWidth: number;
   overlayHeight: number;
   overlayHost: HTMLDivElement | null;
+  pendingTime: number;
+  onSeek: (seconds: number) => void;
 }
 
 interface PositionedDanmaku {
   item: DanmakuItem;
   lane: number;
+}
+
+function vttTimestamp(seconds: number) {
+  const ms = Math.round(seconds * 1000);
+  const hours = Math.floor(ms / 3_600_000);
+  const minutes = Math.floor(ms / 60_000) % 60;
+  const wholeSeconds = Math.floor(ms / 1000) % 60;
+  const clock = [hours, minutes, wholeSeconds].map(part => String(part).padStart(2, '0')).join(':');
+  return clock + '.' + String(ms % 1000).padStart(3, '0');
 }
 
 function getErrorMessage(error: unknown, fallback: string) {
@@ -165,9 +177,9 @@ function DanmakuOverlay({
   );
 }
 
-export default function Danmaku({ videoId, user, videoRef, overlayWidth, overlayHeight, overlayHost }: DanmakuProps) {
+export default function Danmaku({ videoId, user, videoRef, overlayWidth, overlayHeight, overlayHost, pendingTime, onSeek }: DanmakuProps) {
   const [items, setItems] = useState<DanmakuItem[]>([]);
-  const [currentTime, setCurrentTime] = useState(0);
+  const [currentTime, setCurrentTime] = useState(pendingTime);
   const [preferences, setPreferences] = useState(readDanmakuPreferences);
   const [text, setText] = useState('');
   const [mode, setMode] = useState<DanmakuMode>('scroll');
@@ -209,16 +221,55 @@ export default function Danmaku({ videoId, user, videoRef, overlayWidth, overlay
     };
   }, [videoId]);
 
+  // Safari's native player displays a WebVTT track in place of the HTML overlay.
+  const nativeCues = useMemo(() => {
+    return items.map(item => {
+      const end = item.time + (item.mode === 'scroll' ? SCROLL_DURATION : FIXED_DURATION);
+      const text = item.text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replace(/\s+/g, ' ');
+      return vttTimestamp(item.time) + ' --> ' + vttTimestamp(end) + '\n' + text;
+    }).join('\n\n');
+  }, [items]);
+
+  useEffect(() => {
+    const video = videoRef.current as (HTMLVideoElement & { webkitPresentationMode?: string }) | null;
+    if (!video || !('webkitPresentationMode' in video) || !preferences.visible || !nativeCues) return;
+    const captions = document.createElement('track');
+    captions.kind = 'captions';
+    captions.label = 'Timed comments';
+    captions.srclang = 'und';
+    const url = URL.createObjectURL(new Blob(['WEBVTT\n\n' + nativeCues + '\n'], { type: 'text/vtt' }));
+    const sync = () => {
+      captions.track.mode = video.webkitPresentationMode === 'fullscreen' ? 'showing' : 'hidden';
+    };
+    const attach = () => {
+      // hls.js clears existing text cues when it attaches a new MediaSource.
+      captions.removeAttribute('src');
+      captions.src = url;
+      video.appendChild(captions);
+      sync();
+    };
+    if (video.readyState >= 1) attach();
+    video.addEventListener('loadedmetadata', attach);
+    video.addEventListener('webkitpresentationmodechanged', sync);
+    return () => {
+      video.removeEventListener('loadedmetadata', attach);
+      video.removeEventListener('webkitpresentationmodechanged', sync);
+      captions.remove();
+      URL.revokeObjectURL(url);
+    };
+  }, [nativeCues, preferences.visible, videoRef]);
+
   useEffect(() => {
     let frame = 0;
     const update = () => {
-      const nextTime = videoRef.current?.currentTime ?? 0;
+      const video = videoRef.current;
+      const nextTime = video && video.readyState >= 1 ? video.currentTime : pendingTime;
       setCurrentTime((previous) => Math.abs(previous - nextTime) > 0.01 ? nextTime : previous);
       frame = window.requestAnimationFrame(update);
     };
     frame = window.requestAnimationFrame(update);
     return () => window.cancelAnimationFrame(frame);
-  }, [videoRef]);
+  }, [videoRef, pendingTime]);
 
   useEffect(() => {
     if (cooldownUntil <= Date.now()) {
@@ -246,7 +297,7 @@ export default function Danmaku({ videoId, user, videoRef, overlayWidth, overlay
     try {
       const response = await api.post<DanmakuItem>(`/danmaku/${videoId}`, {
         text: trimmed,
-        time: videoRef.current?.currentTime ?? 0,
+        time: currentTime,
         mode,
         color,
         size,
@@ -274,8 +325,7 @@ export default function Danmaku({ videoId, user, videoRef, overlayWidth, overlay
   };
 
   const seekTo = (time: number) => {
-    if (!videoRef.current) return;
-    videoRef.current.currentTime = time;
+    onSeek(time);
     setCurrentTime(time);
   };
 
@@ -372,7 +422,7 @@ export default function Danmaku({ videoId, user, videoRef, overlayWidth, overlay
               {pending ? 'Sending' : cooldownSeconds > 0 ? `Wait ${cooldownSeconds}s` : 'Send'}
             </button>
           ) : (
-            <Link to="/login" className="rounded-lg bg-record px-4 py-2.5 text-xs font-black uppercase tracking-wider text-white hover:bg-rose-700">Login</Link>
+            <Link to={episodeLoginUrl(videoId, currentTime)} className="rounded-lg bg-record px-4 py-2.5 text-xs font-black uppercase tracking-wider text-white hover:bg-rose-700">Login</Link>
           )}
         </form>
 

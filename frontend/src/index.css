@@ -27,3 +27,36 @@
     font-size: 1rem;
   }
 }
+
+.vault-player:is(:fullscreen, [data-expanded="true"]) {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  border-radius: 0;
+}
+
+.vault-player[data-expanded="true"] {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  height: 100vh;
+  height: 100dvh;
+}
+
+.vault-player:is(:fullscreen, [data-expanded="true"]) .vault-stage {
+  display: grid;
+  flex: 1;
+  min-height: 0;
+  place-items: center;
+  container-type: size;
+}
+
+.vault-player:is(:fullscreen, [data-expanded="true"]) .vault-picture {
+  width: min(100%, 177.7778cqh);
+}
+
+.vault-player:is(:fullscreen, [data-expanded="true"]) .vault-toolbar {
+  padding-right: max(.25rem, env(safe-area-inset-right));
+  padding-bottom: env(safe-area-inset-bottom);
+}

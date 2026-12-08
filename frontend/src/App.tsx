@@ -1,15 +1,18 @@
 import { useEffect, useState } from 'react';
-import { BrowserRouter, Routes, Route, Link } from 'react-router-dom';
+import { BrowserRouter, Routes, Route, Link, useMatch, useNavigate } from 'react-router-dom';
 import { Database, User, LogOut } from 'lucide-react';
 import Home from './pages/Home';
 import VideoView from './pages/VideoView';
 import Admin from './pages/Admin';
 import Login from './pages/Login';
+import { episodeLoginUrl } from './lib/episodeLogin';
 import api from './lib/api';
 import AuthorIdentity from './components/AuthorIdentity';
 import type { UserIdentity } from './lib/user';
 
 const Navbar = () => {
+  const episode = useMatch('/video/:id');
+  const navigate = useNavigate();
   const [user, setUser] = useState<UserIdentity | null>(null);
 
   useEffect(() => {
@@ -51,7 +54,14 @@ const Navbar = () => {
             </div>
           </div>
         ) : (
-          <Link to="/login" className="min-h-11 px-4 py-2 glass rounded-lg hover:bg-white/10 transition-all flex items-center gap-2">
+          <Link to={episode?.params.id ? episodeLoginUrl(episode.params.id, 0) : '/login'}
+            onClick={event => {
+              if (!episode?.params.id || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+              event.preventDefault();
+              const video = document.querySelector('video');
+              const time = video && video.readyState >= 1 ? video.currentTime : Number(video?.dataset.pendingTime);
+              navigate(episodeLoginUrl(episode.params.id, time));
+            }} className="min-h-11 px-4 py-2 glass rounded-lg hover:bg-white/10 transition-all flex items-center gap-2">
             <User size={14} /> Access
           </Link>
         )}

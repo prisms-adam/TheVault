@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { useParams } from 'react-router-dom';
+import { useParams, useSearchParams } from 'react-router-dom';
 import api from '../lib/api';
 import VideoPlayer from '../components/VideoPlayer';
 import EmojiPicker, { Theme } from 'emoji-picker-react';
@@ -33,6 +33,9 @@ interface Video {
 
 const VideoView = () => {
   const { id } = useParams();
+  const [params] = useSearchParams();
+  const position = Number(params.get('t'));
+  const startAt = Number.isFinite(position) && position > 0 ? position : 0;
   const [video, setVideo] = useState<Video | null>(null);
   const [commentText, setCommentText] = useState('');
   const [user, setUser] = useState<UserIdentity | null>(null);
@@ -96,7 +99,8 @@ const VideoView = () => {
     <div className="flex flex-col gap-8 max-w-5xl mx-auto">
       <div className="w-full">
         <VideoPlayer 
-          key={video.id}
+          key={JSON.stringify([video.id, video.hlsPath, startAt])}
+          startAt={startAt}
           src={`/vault${video.hlsPath}`} 
           poster={`/vault${video.thumbnailPath}`} 
           videoId={video.id}
@@ -111,7 +115,7 @@ const VideoView = () => {
                 aria-label="Add a reaction"
                 aria-expanded={showPicker}
                 onClick={() => user ? setShowPicker(!showPicker) : alert('Please login to react')}
-                className="p-2 glass rounded-full hover:bg-white/10 transition-all text-slate-400 hover:text-white flex items-center gap-1 group"
+                className="min-h-11 min-w-11 justify-center p-2 glass rounded-full hover:bg-white/10 transition-all text-slate-400 hover:text-white flex items-center gap-1 group"
               >
                 <Smile size={20} className="group-hover:scale-110 transition-transform" />
                 <Plus size={12} />
@@ -136,8 +140,10 @@ const VideoView = () => {
             {Object.entries(reactionGroups).map(([emoji, data]: [string, any]) => (
               <button
                 key={emoji}
+                aria-label={`${emoji}, ${data.count} ${data.count === 1 ? 'reaction' : 'reactions'}`}
+                aria-pressed={Boolean(data.me)}
                 onClick={() => user ? addReaction(emoji) : alert('Please login to react')}
-                className={`flex items-center gap-2 px-3 py-1.5 rounded-full border transition-all ${
+                className={`flex min-h-11 min-w-11 items-center justify-center gap-2 px-3 py-1.5 rounded-full border transition-all ${
                   data.me 
                     ? 'bg-record/20 border-record/40 text-record shadow-[0_0_10px_rgba(190,18,60,0.2)]' 
                     : 'bg-white/5 border-white/10 text-slate-400 hover:border-white/20'
@@ -151,16 +157,20 @@ const VideoView = () => {
 
           <div className="flex items-center gap-2 glass p-1 rounded-full border border-white/5">
             <button 
+              aria-label={`Upvote, current score ${video.likes}`}
+              aria-pressed={myVote === 1}
               onClick={() => addVote(1)}
-              className={`p-2.5 rounded-full transition-all flex items-center gap-2 ${myVote === 1 ? 'bg-record text-white shadow-lg' : 'hover:bg-white/5 text-slate-400'}`}
+              className={`min-h-11 min-w-11 justify-center p-2.5 rounded-full transition-all flex items-center gap-2 ${myVote === 1 ? 'bg-record text-white shadow-lg' : 'hover:bg-white/5 text-slate-400'}`}
             >
               <ThumbsUp size={18} />
               <span className="text-xs font-black">{video.likes}</span>
             </button>
             <div className="w-px h-4 bg-white/10" />
             <button 
+              aria-label="Downvote"
+              aria-pressed={myVote === -1}
               onClick={() => addVote(-1)}
-              className={`p-2.5 rounded-full transition-all ${myVote === -1 ? 'bg-record text-white shadow-lg' : 'hover:bg-white/5 text-slate-400'}`}
+              className={`grid min-h-11 min-w-11 place-items-center p-2.5 rounded-full transition-all ${myVote === -1 ? 'bg-record text-white shadow-lg' : 'hover:bg-white/5 text-slate-400'}`}
             >
               <ThumbsDown size={18} />
             </button>
@@ -223,13 +233,14 @@ const VideoView = () => {
 
         <form onSubmit={addComment} className="relative">
           <input 
+            aria-label="Comment"
             value={commentText}
             onChange={(e) => setCommentText(e.target.value)}
             disabled={!user}
             placeholder={user ? "Submit comment..." : "Login to comment..."}
             className="w-full bg-onyx/50 border border-white/10 rounded-xl px-4 py-4 text-sm outline-none focus:border-record transition-all pr-12 disabled:opacity-50"
           />
-          <button type="submit" disabled={!user} className="absolute right-3 top-1/2 -translate-y-1/2 text-record hover:text-white transition-colors disabled:opacity-50">
+          <button type="submit" disabled={!user} aria-label="Post comment" className="absolute right-1 top-1/2 grid size-11 place-items-center -translate-y-1/2 text-record hover:text-white transition-colors disabled:opacity-50">
             <Send size={18} />
           </button>
         </form>

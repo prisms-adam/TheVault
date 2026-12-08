@@ -64,9 +64,19 @@ function logSsoFailure(stage, error) {
   console.warn(`[SSO] stage=${stage} code=${stableSsoErrorCode(error)}`);
 }
 
-function ssoFailureRedirect(res, error) {
+function episodeReturnPath(path) {
+  return typeof path === 'string' && /^\/vault\/video\/[A-Za-z0-9_-]+(?:\?t=\d+(?:\.\d+)?)?$/.test(path) ? path : null;
+}
+
+function ssoFailureRedirect(res, error, returnTo) {
   const code = stableSsoErrorCode(error);
-  return res.redirect(`/vault/login?error=${code}`);
+  const params = new URLSearchParams({ error: code });
+  if (returnTo) {
+    const url = new URL(returnTo, 'http://localhost');
+    params.set('episode', url.pathname.slice('/vault/video/'.length));
+    if (url.searchParams.has('t')) params.set('t', url.searchParams.get('t'));
+  }
+  return res.redirect('/vault/login?' + params);
 }
 
 router.get('/providers', (req, res) => {
@@ -75,11 +85,12 @@ router.get('/providers', (req, res) => {
 });
 
 router.get('/google', (req, res) => {
+  const returnTo = episodeReturnPath(req.query.returnTo);
   try {
-    res.redirect(createAuthorizationRequest(res));
+    res.redirect(createAuthorizationRequest(res, getAuthConfig(), returnTo));
   } catch (error) {
     logSsoFailure('sso_start', error);
-    ssoFailureRedirect(res, error);
+    ssoFailureRedirect(res, error, returnTo);
   }
 });
 
@@ -93,8 +104,10 @@ router.get('/google/callback', async (req, res) => {
   }
 
   let stage = 'state';
+  let returnTo = null;
   try {
     const transaction = consumeAuthorizationResponse(req, res, config);
+    returnTo = transaction.returnTo;
     stage = 'exchange';
     const idToken = await exchangeAuthorizationCode(
       transaction.code,
@@ -107,10 +120,10 @@ router.get('/google/callback', async (req, res) => {
     const user = await upsertGoogleUser(identity);
     stage = 'session';
     res.cookie('token', createAppToken(user), appCookieOptions(config));
-    res.redirect(user.isAdmin ? '/vault/admin' : '/vault/');
+    res.redirect(returnTo ?? (user.isAdmin ? '/vault/admin' : '/vault/'));
   } catch (error) {
     logSsoFailure(stage, error);
-    ssoFailureRedirect(res, error);
+    ssoFailureRedirect(res, error, returnTo ?? error.returnTo);
   }
 });
 

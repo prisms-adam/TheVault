@@ -49,8 +49,8 @@ function appToken(user) {
   return jwt.sign({ userId: user.id }, process.env.JWT_SECRET, { expiresIn: '1h' });
 }
 
-async function startLogin(overrides = {}) {
-  const result = await request(app).get(`${prefix}/google`);
+async function startLogin(overrides = {}, query = {}) {
+  const result = await request(app).get(`${prefix}/google`).query(query);
   expect(result.status).toBe(302);
   const target = new URL(result.headers.location);
   const stateCookie = result.headers['set-cookie'].find(cookie => cookie.startsWith('vault_google_state='));
@@ -137,6 +137,27 @@ test('reports provider availability without exposing OAuth secrets', async () =>
   expect(unconfigured.body).toMatchObject({ googleEnabled: false, localAuthEnabled: true });
   const unavailable = await request(app).get(`${prefix}/google`);
   expectRejected(unavailable, 'sso_unavailable');
+});
+
+test('returns a signed-in viewer to the episode and playback position from the login request', async () => {
+  const returnTo = '/vault/video/episode-123?t=12.50';
+  const start = await startLogin({}, { returnTo });
+  const { result } = await finishLogin(start);
+  expect(result.headers.location).toBe(returnTo);
+});
+
+test('retains the episode when school sign-in is cancelled', async () => {
+  const start = await startLogin({}, { returnTo: '/vault/video/episode-123?t=12.50' });
+  const { result } = await finishLogin(start, { error: 'access_denied' });
+  const redirect = new URL(result.headers.location, 'http://localhost');
+  expect(redirect.pathname).toBe('/vault/login');
+  expect(Object.fromEntries(redirect.searchParams)).toEqual({ error: 'sso_cancelled', episode: 'episode-123', t: '12.50' });
+});
+
+test('uses the archive for return destinations outside the episode route', async () => {
+  const start = await startLogin({}, { returnTo: 'https://example.org/' });
+  const { result } = await finishLogin(start);
+  expect(result.headers.location).toBe('/vault/');
 });
 
 test('starts Google login with state, nonce, school hint and S256 PKCE', async () => {
