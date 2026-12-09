@@ -114,10 +114,11 @@ const Home = () => {
     const [isOpen, setIsOpen] = useState(false);
     
     return (
-      <div className="relative">
+      <div>
         <button 
           onClick={() => setIsOpen(!isOpen)}
-          className="flex items-center gap-2 text-[10px] font-black uppercase tracking-widest text-slate-500 hover:text-white transition-colors"
+          aria-expanded={isOpen}
+          className="flex min-h-11 items-center gap-2 text-[10px] font-black uppercase tracking-widest text-slate-500 hover:text-white transition-colors"
         >
           Sort By: {sortOptions[categoryId] || 'Date'} <ChevronDown size={12} />
         </button>
@@ -163,8 +164,8 @@ const Home = () => {
         if (catVids.length === 0) return null;
         return (
           <section key={cat.id} className="space-y-6">
-            <header className="flex justify-between items-end border-b border-white/5 pb-4">
-              <h2 className="text-3xl font-black uppercase italic tracking-tighter text-record">{cat.name}</h2>
+            <header className="relative flex flex-wrap items-center justify-between gap-x-4 border-b border-white/5 pb-4">
+              <h2 className="max-w-full wrap-anywhere text-2xl sm:text-3xl font-black uppercase italic tracking-tighter text-record">{cat.name}</h2>
               <SortDropdown categoryId={cat.id} />
             </header>
             {renderVideoGrid(getSortedVideos(catVids, cat.id))}
@@ -174,8 +175,8 @@ const Home = () => {
 
       {uncategorized.length > 0 && (
         <section className="space-y-6">
-          <header className="flex justify-between items-end border-b border-white/5 pb-4">
-            <h2 className="text-3xl font-black uppercase italic tracking-tighter text-slate-400">General Archive</h2>
+          <header className="relative flex flex-wrap items-center justify-between gap-x-4 border-b border-white/5 pb-4">
+            <h2 className="max-w-full wrap-anywhere text-2xl sm:text-3xl font-black uppercase italic tracking-tighter text-slate-400">General Archive</h2>
             <SortDropdown categoryId="general" />
           </header>
           {renderVideoGrid(getSortedVideos(uncategorized, 'general'))}

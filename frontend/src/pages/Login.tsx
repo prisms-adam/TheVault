@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { useSearchParams } from 'react-router-dom';
+import { episodeReturnPath } from '../lib/episodeLogin';
 import api from '../lib/api';
 import { Loader2, ShieldCheck, UserPlus } from 'lucide-react';
 
@@ -44,7 +45,8 @@ const Login = () => {
   const [error, setError] = useState(ssoError ? SSO_ERRORS[ssoError] ?? 'Google sign-in could not be completed.' : '');
   const [providers, setProviders] = useState<AuthProviders | null>(null);
   const [providerError, setProviderError] = useState('');
-  const navigate = useNavigate();
+  const returnPath = episodeReturnPath(searchParams);
+  const googleLoginUrl = '/vault/api/auth/google' + (returnPath ? '?' + new URLSearchParams({ returnTo: returnPath }) : '');
 
   useEffect(() => {
     api.get<AuthProviders>('/auth/providers')
@@ -64,8 +66,7 @@ const Login = () => {
       if (response.data.token) {
         localStorage.setItem('token', response.data.token);
         localStorage.setItem('user', JSON.stringify(response.data.user));
-        navigate(response.data.user.isAdmin ? '/admin' : '/');
-        window.location.reload();
+        window.location.replace(returnPath ?? (response.data.user.isAdmin ? '/vault/admin' : '/vault/'));
       }
     } catch (submitError) {
       setStatus('error');
@@ -74,8 +75,8 @@ const Login = () => {
   };
 
   return (
-    <div className="mx-auto mt-20 max-w-md">
-      <div className="glass rounded-3xl border border-record/20 p-10 shadow-2xl">
+    <div className="mx-auto sm:mt-20 max-w-md">
+      <div className="glass rounded-3xl border border-record/20 p-5 sm:p-10 shadow-2xl">
         <header className="mb-8 text-center">
           <div className="mx-auto mb-4 flex h-16 w-16 items-center justify-center rounded-2xl border border-record/30 bg-record/20">
             {isLogin ? <ShieldCheck className="text-record" size={32} /> : <UserPlus className="text-record" size={32} />}
@@ -92,7 +93,7 @@ const Login = () => {
           <div className="mb-8">
             {providers?.googleEnabled ? (
               <a
-                href="/vault/api/auth/google"
+                href={googleLoginUrl}
                 data-testid="school-google-login"
                 className="flex w-full items-center justify-center gap-3 rounded-2xl bg-white py-4 font-black text-slate-900 transition-colors hover:bg-slate-200"
               >
@@ -158,7 +159,7 @@ const Login = () => {
               <button
                 type="button"
                 onClick={() => setIsLogin(!isLogin)}
-                className="w-full text-[10px] font-black uppercase tracking-[0.2em] text-slate-500 transition-colors hover:text-white"
+                className="min-h-11 w-full text-[10px] font-black uppercase tracking-[0.2em] text-slate-500 transition-colors hover:text-white"
               >
                 {isLogin ? 'Need a local account? Register' : 'Already registered? Login'}
               </button>

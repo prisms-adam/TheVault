@@ -108,7 +108,7 @@ function base64UrlSha256(value) {
   return createHash('sha256').update(value).digest('base64url');
 }
 
-function createAuthorizationRequest(res, config = getAuthConfig()) {
+function createAuthorizationRequest(res, config = getAuthConfig(), returnTo = null) {
   if (!config.googleEnabled) throw new GoogleOAuthError('sso_unavailable');
 
   pruneTransactions();
@@ -116,6 +116,7 @@ function createAuthorizationRequest(res, config = getAuthConfig()) {
   const nonce = randomBytes(32).toString('base64url');
   const verifier = randomBytes(64).toString('base64url');
   transactions.set(state, {
+    returnTo,
     nonce,
     verifier,
     expiresAt: Date.now() + TRANSACTION_TTL_MS,
@@ -158,7 +159,11 @@ function consumeAuthorizationResponse(req, res, config = getAuthConfig()) {
   if (!transaction || transaction.expiresAt <= Date.now()) {
     throw new GoogleOAuthError('sso_invalid_state');
   }
-  if (req.query.error) throw new GoogleOAuthError('sso_cancelled');
+  if (req.query.error) {
+    const error = new GoogleOAuthError('sso_cancelled');
+    error.returnTo = transaction.returnTo;
+    throw error;
+  }
   if (typeof req.query.code !== 'string' || !req.query.code) {
     throw new GoogleOAuthError('sso_failed');
   }

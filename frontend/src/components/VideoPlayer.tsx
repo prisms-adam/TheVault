@@ -1,181 +1,208 @@
-import React, { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import Hls from 'hls.js';
-import { Maximize, Minimize, Settings } from 'lucide-react';
+import { Maximize, Minimize, Play, Settings } from 'lucide-react';
 import Danmaku from './Danmaku';
-import type { DanmakuUser } from '../lib/danmaku';
+import { formatDanmakuTime, type DanmakuUser } from '../lib/danmaku';
 
 interface Props {
   src: string;
   poster?: string;
   videoId: string;
   user: DanmakuUser | null;
+  startAt: number;
 }
 
-const VideoPlayer: React.FC<Props> = ({ src, poster, videoId, user }) => {
+const buttonClass = 'grid size-11 place-items-center rounded-lg text-slate-200 hover:bg-white/10 focus-visible:outline-white';
+const streamError = 'The video couldn’t load. Check your connection and try again.';
+
+export default function VideoPlayer({ src, poster, videoId, user, startAt }: Props) {
   const videoRef = useRef<HTMLVideoElement>(null);
+  const playerRef = useRef<HTMLDivElement>(null);
   const hlsRef = useRef<Hls | null>(null);
-  const [playerElement, setPlayerElement] = useState<HTMLDivElement | null>(null);
-  const [levels, setLevels] = useState<{ id: number; name: string }[]>([]);
-  const [currentLevel, setCurrentLevel] = useState<number>(-1); // -1 is auto
-  const [showSettings, setShowSettings] = useState(false);
-  const [isFullscreen, setIsFullscreen] = useState(false);
-  const [playerSize, setPlayerSize] = useState({ width: 0, height: 0 });
-  const [fullscreenError, setFullscreenError] = useState('');
+  const resumeAt = useRef(startAt);
+  const [pendingTime, setPendingTime] = useState(startAt);
+  const [surface, setSurface] = useState<HTMLDivElement | null>(null);
+  const [size, setSize] = useState({ width: 0, height: 0 });
+  const [started, setStarted] = useState(false);
+  const [error, setError] = useState('');
+  const [levels, setLevels] = useState<string[]>([]);
+  const [quality, setQuality] = useState(-1);
+  const [showQuality, setShowQuality] = useState(false);
+  const [expanded, setExpanded] = useState(false);
+  const [fullscreen, setFullscreen] = useState(false);
 
   useEffect(() => {
     const video = videoRef.current;
     if (!video) return;
+    return () => {
+      hlsRef.current?.destroy();
+      hlsRef.current = null;
+      video.removeAttribute('src');
+      video.replaceChildren();
+      video.load();
+    };
+  }, [src, startAt]);
 
-    let hlsInstance: Hls | null = null;
+  useEffect(() => {
+    if (!surface) return;
+    const observer = new ResizeObserver(() => setSize({ width: surface.clientWidth, height: surface.clientHeight }));
+    observer.observe(surface);
+    return () => observer.disconnect();
+  }, [surface]);
+
+  useEffect(() => {
+    const changed = () => setFullscreen(document.fullscreenElement === playerRef.current);
+    document.addEventListener('fullscreenchange', changed);
+    return () => document.removeEventListener('fullscreenchange', changed);
+  }, []);
+
+  useEffect(() => {
+    if (!expanded) return;
+    const overflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const escape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setExpanded(false);
+    };
+    document.addEventListener('keydown', escape);
+    return () => {
+      document.body.style.overflow = overflow;
+      document.removeEventListener('keydown', escape);
+    };
+  }, [expanded]);
+
+  async function toggleFullscreen() {
+    const player = playerRef.current;
+    if (!player) return;
+    if (expanded) return setExpanded(false);
+    if (document.fullscreenElement === player) return document.exitFullscreen();
+    if (document.fullscreenEnabled && player.requestFullscreen) {
+      try {
+        await player.requestFullscreen();
+        return;
+      } catch {
+        // Some Safari presentations allow only the video element into native fullscreen.
+      }
+    }
+    setExpanded(true);
+  }
+
+  function startPlayback() {
+    const video = videoRef.current;
+    if (!video) return;
+    if (video.readyState >= 1 && !video.error) resumeAt.current = video.currentTime;
+    else if (!started) resumeAt.current = pendingTime;
+    hlsRef.current?.destroy();
+    hlsRef.current = null;
+    setError('');
+    setStarted(true);
+    setLevels([]);
+    setQuality(-1);
+    setShowQuality(false);
 
     if (Hls.isSupported()) {
-      hlsInstance = new Hls({
-        capLevelToPlayerSize: true,
-        autoStartLoad: true,
+      const hls = new Hls({ capLevelToPlayerSize: true, preferManagedMediaSource: true, startPosition: resumeAt.current });
+      hlsRef.current = hls;
+      hls.on(Hls.Events.ERROR, (_event, detail) => {
+        if (detail.fatal && hlsRef.current === hls) setError(streamError);
       });
-      hlsInstance.loadSource(src);
-      hlsInstance.attachMedia(video);
-
-      hlsInstance.on(Hls.Events.MANIFEST_PARSED, () => {
-        const availableLevels = hlsInstance!.levels.map((level, index) => ({
-          id: index,
-          name: `${level.height}p`,
-        }));
-        setLevels(availableLevels);
+      hls.on(Hls.Events.MEDIA_ATTACHED, () => {
+        // AirPlay receivers can open the HLS URL. The MediaSource blob URL stays on this device.
+        if (!video.querySelector('source[src^="blob:"]') || !video.canPlayType('application/vnd.apple.mpegurl')) return;
+        const alternate = document.createElement('source');
+        alternate.type = 'application/vnd.apple.mpegurl';
+        alternate.src = src;
+        video.appendChild(alternate);
+        video.disableRemotePlayback = false;
       });
-
-      hlsInstance.on(Hls.Events.LEVEL_SWITCHED, (_event, data) => {
-        if (hlsInstance?.autoLevelEnabled) {
-          setCurrentLevel(-1);
-        } else {
-          setCurrentLevel(data.level);
-        }
+      hls.on(Hls.Events.MANIFEST_PARSED, () => {
+        setLevels(hls.levels.map(level => level.height ? level.height + 'p' : Math.round(level.bitrate / 1000) + ' kbps'));
       });
-
-      hlsRef.current = hlsInstance;
+      hls.on(Hls.Events.LEVEL_SWITCHED, (_event, detail) => setQuality(hls.autoLevelEnabled ? -1 : detail.level));
+      hls.loadSource(src);
+      hls.attachMedia(video);
     } else if (video.canPlayType('application/vnd.apple.mpegurl')) {
       video.src = src;
+      video.load();
+    } else {
+      setError('This browser can’t play this video format.');
+      return;
     }
 
-    return () => {
-      if (hlsInstance) {
-        hlsInstance.destroy();
-        if (hlsRef.current === hlsInstance) hlsRef.current = null;
+    const attempt = hlsRef.current;
+    void video.play().catch((reason: DOMException) => {
+      if (hlsRef.current === attempt && reason.name !== 'AbortError' && reason.name !== 'NotAllowedError') {
+        setError(streamError);
       }
-    };
-  }, [src]);
+    });
+  }
 
-  useEffect(() => {
-    if (!playerElement) return;
+  function seekTo(time: number) {
+    resumeAt.current = time;
+    setPendingTime(time);
+    const video = videoRef.current;
+    if (video && video.readyState >= 1) video.currentTime = time;
+  }
 
-    const updateSize = () => setPlayerSize({ width: playerElement.clientWidth, height: playerElement.clientHeight });
-    updateSize();
-    const observer = new ResizeObserver(updateSize);
-    observer.observe(playerElement);
-    return () => observer.disconnect();
-  }, [playerElement]);
-
-  useEffect(() => {
-    const updateFullscreen = () => setIsFullscreen(document.fullscreenElement === playerElement);
-    document.addEventListener('fullscreenchange', updateFullscreen);
-    return () => document.removeEventListener('fullscreenchange', updateFullscreen);
-  }, [playerElement]);
-
-  const changeLevel = (levelId: number) => {
-    if (hlsRef.current) {
-      hlsRef.current.currentLevel = levelId;
-      setCurrentLevel(levelId);
-      setShowSettings(false);
-    }
-  };
-
-  const toggleFullscreen = async () => {
-    if (!playerElement) return;
-    setFullscreenError('');
-    try {
-      if (document.fullscreenElement === playerElement) {
-        await document.exitFullscreen();
-      } else {
-        await playerElement.requestFullscreen();
-      }
-    } catch {
-      setFullscreenError('Fullscreen is unavailable in this browser.');
-    }
-  };
+  function selectQuality(index: number) {
+    if (hlsRef.current) hlsRef.current.currentLevel = index;
+    setQuality(index);
+    setShowQuality(false);
+  }
 
   return (
     <div>
-      <div ref={setPlayerElement} data-testid="video-container" className="relative w-full aspect-video bg-black rounded-xl overflow-hidden shadow-2xl group">
-        <video
-          ref={videoRef}
-          poster={poster}
-          controls
-          controlsList="nofullscreen"
-          className="w-full h-full"
-          playsInline
-        />
-
-        <div className="absolute top-4 right-4 z-30 flex items-start gap-2 opacity-100 md:opacity-0 md:group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
-          <button
-            type="button"
-            onClick={() => void toggleFullscreen()}
-            className="p-2 bg-black/50 hover:bg-black/80 text-white rounded-full transition-all border border-white/10 backdrop-blur-sm"
-            aria-label={isFullscreen ? 'Exit fullscreen' : 'Enter fullscreen'}
-            title={isFullscreen ? 'Exit fullscreen' : 'Fullscreen'}
-          >
-            {isFullscreen ? <Minimize size={18} /> : <Maximize size={18} />}
-          </button>
-
-          {levels.length > 0 && (
-            <div className="relative">
-              <button
-                onClick={() => setShowSettings(!showSettings)}
-                className="p-2 bg-black/50 hover:bg-black/80 text-white rounded-full transition-all border border-white/10 backdrop-blur-sm"
-                aria-label="Video quality"
-                aria-expanded={showSettings}
-              >
-                <Settings size={18} className={showSettings ? 'rotate-90 transition-transform' : 'transition-transform'} />
-              </button>
-
-              {showSettings && (
-                <div className="absolute right-0 mt-2 w-32 bg-onyx/95 border border-white/10 rounded-xl overflow-hidden shadow-2xl backdrop-blur-md">
-                  <div className="px-3 py-2 border-b border-white/5 text-[9px] font-black uppercase tracking-widest text-slate-500">
-                    Quality
-                  </div>
-                  <button
-                    onClick={() => changeLevel(-1)}
-                    className={`w-full text-left px-3 py-2 text-xs font-bold transition-colors ${currentLevel === -1 ? 'bg-record text-white' : 'text-slate-300 hover:bg-white/5'}`}
-                  >
-                    Auto
-                  </button>
-                  {levels.map((level) => (
-                    <button
-                      key={level.id}
-                      onClick={() => changeLevel(level.id)}
-                      className={`w-full text-left px-3 py-2 text-xs font-bold transition-colors ${currentLevel === level.id ? 'bg-record text-white' : 'text-slate-300 hover:bg-white/5'}`}
-                    >
-                      {level.name}
+      <div ref={playerRef} data-testid="video-container" data-expanded={expanded}
+        className="vault-player relative overflow-hidden rounded-xl bg-black shadow-2xl">
+        <div className="vault-stage">
+          <div ref={setSurface} className="vault-picture relative aspect-video w-full overflow-hidden">
+            <video ref={videoRef} poster={poster} data-pending-time={pendingTime} playsInline preload="none" controls={started && !error}
+              controlsList="nofullscreen" className="h-full w-full object-contain"
+              onError={() => setError(streamError)}
+              onLoadedMetadata={event => {
+                const video = event.currentTarget;
+                if (resumeAt.current > 0) video.currentTime = Math.min(resumeAt.current, video.duration || Infinity);
+              }}
+              onTimeUpdate={event => {
+                const video = event.currentTarget;
+                if (video.readyState >= 2 && !video.error) resumeAt.current = video.currentTime;
+              }}
+            />
+            {(!started || error) && (
+              <div className="absolute inset-0 z-20 grid place-content-center justify-items-center gap-2 px-4 text-center">
+                {error && <p role="alert" className="rounded-lg bg-black/90 px-3 py-1 text-sm text-white">{error}</p>}
+                <button type="button" onClick={startPlayback} aria-label={error ? 'Retry playback' : pendingTime ? 'Resume at ' + formatDanmakuTime(pendingTime) : 'Play video'}
+                  className="flex min-h-11 min-w-11 items-center justify-center gap-2 rounded-full bg-black/80 px-3 text-sm font-bold text-white">
+                  <Play size={22} fill="currentColor" />{error ? 'Retry playback' : pendingTime > 0 && 'Resume at ' + formatDanmakuTime(pendingTime)}
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+        <div className="vault-toolbar relative flex shrink-0 items-center justify-end gap-1 bg-neutral-950 px-1">
+          {levels.length > 1 && (
+            <div>
+              <button type="button" className={buttonClass} onClick={() => setShowQuality(!showQuality)}
+                aria-label="Video quality" aria-expanded={showQuality}><Settings size={18} /></button>
+              {showQuality && (
+                <div className="absolute bottom-full right-1 z-30 max-h-[min(9rem,40dvh)] w-32 overflow-y-auto rounded-lg border border-white/15 bg-neutral-950 p-1">
+                  {['Auto', ...levels].map((label, i) => (
+                    <button type="button" key={i} aria-pressed={quality === i - 1} onClick={() => selectQuality(i - 1)}
+                      className={`block min-h-11 w-full rounded px-3 text-left text-sm ${quality === i - 1 ? 'bg-record text-white' : 'text-slate-300'}`}>
+                      {label}
                     </button>
                   ))}
                 </div>
               )}
             </div>
           )}
+          <button type="button" onClick={() => void toggleFullscreen()} className={buttonClass}
+            aria-label={fullscreen || expanded ? 'Exit fullscreen' : 'Enter fullscreen'}>
+            {fullscreen || expanded ? <Minimize size={18} /> : <Maximize size={18} />}
+          </button>
         </div>
-
-        {fullscreenError && <p role="alert" className="absolute bottom-14 left-1/2 z-40 -translate-x-1/2 rounded bg-black/80 px-3 py-2 text-xs text-rose-400">{fullscreenError}</p>}
       </div>
-
-      <Danmaku
-        videoId={videoId}
-        user={user}
-        videoRef={videoRef}
-        overlayWidth={playerSize.width}
-        overlayHeight={playerSize.height}
-        overlayHost={playerElement}
-      />
+      <Danmaku videoId={videoId} user={user} videoRef={videoRef} overlayWidth={size.width}
+        overlayHeight={size.height} overlayHost={surface} pendingTime={pendingTime} onSeek={seekTo} />
     </div>
   );
-};
-
-export default VideoPlayer;
+}
